@@ -231,7 +231,14 @@ def site_proxy_url(url: str | None) -> str | None:
         return url
     if not (url.startswith("http://") or url.startswith("https://")):
         return url
-    return site_image_url(f"/api/images/proxy?url={quote(url, safe='')}")
+    from app.config import get_settings
+
+    query = f"url={quote(url, safe='')}"
+    if get_settings().auth_enabled:
+        from app.services.auth import sign_image_url
+
+        query += f"&sig={sign_image_url(url)}"
+    return site_image_url(f"/api/images/proxy?{query}")
 
 
 def remote_proxy_template_error(template: str) -> str | None:
@@ -316,6 +323,19 @@ def rewrite_image_url(
     return site_proxy_url(url)
 
 
+def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
+
+
 def validate_proxy_url(url: str) -> str:
     """Return normalized URL or raise ValueError (SSRF guards)."""
     parsed = urlparse(url)
@@ -332,13 +352,7 @@ def validate_proxy_url(url: str) -> str:
     # IP literal checks
     try:
         ip = ipaddress.ip_address(host)
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-        ):
+        if _is_disallowed_ip(ip):
             raise ValueError("blocked ip")
     except ValueError as exc:
         if "blocked" in str(exc):
@@ -351,15 +365,58 @@ def validate_proxy_url(url: str) -> str:
     return url
 
 
+async def resolve_and_validate_url(url: str) -> str:
+    """Validate URL syntax AND verify every DNS-resolved IP against SSRF rules."""
+    import asyncio
+    import socket
+
+    validated = validate_proxy_url(url)
+    parsed = urlparse(validated)
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        ip = ipaddress.ip_address(host)
+        if _is_disallowed_ip(ip):
+            raise ValueError("blocked ip")
+        return validated
+    except ValueError as exc:
+        if "blocked" in str(exc):
+            raise
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            host, port, type=socket.SOCK_STREAM
+        )
+    except OSError as exc:
+        raise ValueError(f"DNS resolution failed for {host}") from exc
+    if not infos:
+        raise ValueError(f"DNS returned no addresses for {host}")
+    for info in infos:
+        sockaddr = info[4]
+        addr_str = sockaddr[0]
+        # Strip IPv6 scope id if any
+        if "%" in addr_str:
+            addr_str = addr_str.split("%", 1)[0]
+        try:
+            ip = ipaddress.ip_address(addr_str)
+        except ValueError as exc:
+            raise ValueError("blocked ip") from exc
+        if _is_disallowed_ip(ip):
+            raise ValueError("blocked ip")
+    return validated
+
+
 async def fetch_image(url: str, *, referer_url: str | None = None) -> tuple[str, bytes]:
     """Fetch bounded image bytes with identical validation for proxying and backups."""
+    from app.services.http_client import borrow_http_client
+
     source = urlsplit(referer_url or url)
     headers = {'User-Agent': 'Mozilla/5.0 TV-Images', 'Accept': 'image/*',
         'Referer': f'{source.scheme}://{source.netloc}/'}
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10), follow_redirects=False) as client:
+    timeout = httpx.Timeout(20, connect=10)
+    async with borrow_http_client() as client:
         for _ in range(6):
-            validate_proxy_url(url)
-            async with client.stream('GET', url, headers=headers) as response:
+            await resolve_and_validate_url(url)
+            async with client.stream('GET', url, headers=headers, timeout=timeout, follow_redirects=False) as response:
                 if response.is_redirect:
                     location = response.headers.get('location')
                     if not location:

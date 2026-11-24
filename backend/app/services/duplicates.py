@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import MediaItem
 from app.schemas import DuplicateGroup, DuplicateMediaItem, PaginatedDuplicateGroups
-from app.services.image_delivery import media_image_urls
+from app.services.image_delivery import media_image_urls, preload_media_backups
 
 
 def _number_key_expr():
@@ -66,6 +66,8 @@ def list_duplicate_groups(
         .all()
     )
 
+    backup_map = preload_media_backups(db, items)
+
     by_key: dict[str, list[MediaItem]] = {k: [] for k in keys}
     for item in items:
         key = (item.number or "").strip().upper()
@@ -81,14 +83,18 @@ def list_duplicate_groups(
             DuplicateGroup(
                 number=key,
                 count=cnt_by_key.get(key, len(media_list)),
-                items=[_to_duplicate_item(m) for m in media_list],
+                items=[_to_duplicate_item(m, backup_map=backup_map) for m in media_list],
             )
         )
 
     return PaginatedDuplicateGroups(items=groups, total=total, page=page, page_size=page_size)
 
 
-def _to_duplicate_item(item: MediaItem) -> DuplicateMediaItem:
+def _to_duplicate_item(
+    item: MediaItem,
+    *,
+    backup_map: dict[str, str] | None = None,
+) -> DuplicateMediaItem:
     lib_name = item.library.name if item.library else ""
     return DuplicateMediaItem(
         id=item.id,
@@ -96,7 +102,7 @@ def _to_duplicate_item(item: MediaItem) -> DuplicateMediaItem:
         filename=item.filename,
         number=item.number,
         title=item.title,
-        **media_image_urls(item),
+        **media_image_urls(item, backup_map=backup_map),
         source_type=item.source_type,
         provider=item.provider,
         release_date=item.release_date,

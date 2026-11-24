@@ -36,14 +36,22 @@ class MetaTubeClient:
         return h
 
     async def _get(self, path: str, params: dict[str, Any] | None = None, auth: bool = True) -> Any:
+        from app.services.http_client import borrow_http_client
+
         url = f"{self.base}{path}"
         timeout = httpx.Timeout(60.0, connect=15.0)
         last_exc: Exception | None = None
 
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
-                async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-                    resp = await client.get(url, params=params, headers=self._headers(auth=auth))
+                async with borrow_http_client() as client:
+                    resp = await client.get(
+                        url,
+                        params=params,
+                        headers=self._headers(auth=auth),
+                        timeout=timeout,
+                        follow_redirects=True,
+                    )
             except httpx.HTTPError as exc:
                 last_exc = MetaTubeError(f"MetaTube request failed: {exc}")
                 if attempt < _MAX_ATTEMPTS:

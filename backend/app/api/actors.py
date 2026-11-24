@@ -10,7 +10,12 @@ from app.db import get_db
 from app.deps import require_auth
 from app.models import Actor, ActorFavorite, MediaActor, MediaItem
 from app.schemas import ActorDetail, ActorListItem, MediaListItem, PaginatedActors, PaginatedMedia
-from app.services.image_delivery import attach_media_images, actor_image_urls
+from app.services.image_delivery import (
+    actor_image_urls,
+    attach_media_images,
+    preload_actor_backups,
+    preload_media_backups,
+)
 from app.services.scrape import enrich_actor_image, _set_actor_provider_safe
 from app.services.image_backups import queue_images
 from app.services.sorting import actor_order_by, media_order_by
@@ -18,20 +23,31 @@ from app.services.sorting import actor_order_by, media_order_by
 router = APIRouter(prefix="/actors", tags=["actors"])
 
 
-def _proxy_media(item: MediaItem, favorited_ids: set[int]) -> MediaListItem:
+def _proxy_media(
+    item: MediaItem,
+    favorited_ids: set[int],
+    *,
+    backup_map: dict[str, str] | None = None,
+) -> MediaListItem:
     data = MediaListItem.model_validate(item)
-    attach_media_images(data, item)
+    attach_media_images(data, item, backup_map=backup_map)
     data.favorited = item.id in favorited_ids
     return data
 
 
-def _actor_item(actor: Actor, media_count: int = 0, favorited: bool = False) -> ActorListItem:
+def _actor_item(
+    actor: Actor,
+    media_count: int = 0,
+    favorited: bool = False,
+    *,
+    backup_map: dict[str, str] | None = None,
+) -> ActorListItem:
     return ActorListItem(
         id=actor.id,
         name=actor.name,
         provider=actor.provider,
         provider_id=actor.provider_id,
-        **actor_image_urls(actor),
+        **actor_image_urls(actor, backup_map=backup_map),
         media_count=media_count,
         favorited=favorited,
     )
@@ -95,7 +111,9 @@ def list_actors(
         .limit(page_size)
         .all()
     )
-    actor_ids = [actor.id for actor, _ in rows]
+    actor_objs = [actor for actor, _ in rows]
+    actor_ids = [actor.id for actor in actor_objs]
+    backup_map = preload_actor_backups(db, actor_objs)
     fav_ids: set[int] = set()
     if actor_ids:
         fav_ids = {
@@ -105,7 +123,8 @@ def list_actors(
             .all()
         }
     items = [
-        _actor_item(actor, int(cnt or 0), favorited=actor.id in fav_ids) for actor, cnt in rows
+        _actor_item(actor, int(cnt or 0), favorited=actor.id in fav_ids, backup_map=backup_map)
+        for actor, cnt in rows
     ]
     return PaginatedActors(items=items, total=total, page=page, page_size=page_size)
 
@@ -207,8 +226,9 @@ def actor_media(
         .all()
     )
     fav_ids = {i.id for i in items if i.favorite is not None}
+    backup_map = preload_media_backups(db, items)
     return PaginatedMedia(
-        items=[_proxy_media(i, fav_ids) for i in items],
+        items=[_proxy_media(i, fav_ids, backup_map=backup_map) for i in items],
         total=total,
         page=page,
         page_size=page_size,

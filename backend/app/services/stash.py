@@ -130,17 +130,22 @@ class StashClient:
         self._legacy_box_source = False
 
     async def _query(self, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+        from app.services.http_client import borrow_http_client
+
         if not self.endpoint:
             raise StashError("Configure a valid Stash HTTP(S) URL first")
         headers = {"Accept": "application/json", "User-Agent": "TV-App"}
         if self.token:
             headers["ApiKey"] = self.token
+        timeout = httpx.Timeout(60.0, connect=10.0)
         for attempt in range(1, 4):
             try:
-                async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+                async with borrow_http_client() as client:
                     response = await client.post(
-                        self.endpoint, headers=headers,
+                        self.endpoint,
+                        headers=headers,
                         json={"query": query, "variables": variables or {}},
+                        timeout=timeout,
                     )
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 if attempt < 3:

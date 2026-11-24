@@ -99,6 +99,9 @@ def enqueue(db: Session, kind: str, library: Library, *, media_id: int | None = 
             raise TaskConflict("已有参数不同的任务正在执行，请先取消或等待完成", existing.job_id)
         return existing
     wakeup.set()
+    from app.services.task_events import notify_task_event
+
+    notify_task_event()
     return job
 
 
@@ -123,6 +126,9 @@ def cancel(db: Session, job: BackgroundJob) -> BackgroundJob:
     if job.status not in ACTIVE:
         task_control.clear(job.job_id)
     wakeup.set()
+    from app.services.task_events import notify_task_event
+
+    notify_task_event()
     return job
 
 
@@ -156,6 +162,9 @@ def resume(db: Session, job: BackgroundJob) -> BackgroundJob:
         db.rollback()
         raise TaskConflict("该资源已有任务正在执行，请先取消或等待完成") from exc
     wakeup.set()
+    from app.services.task_events import notify_task_event
+
+    notify_task_event()
     return job
 
 
@@ -189,6 +198,9 @@ def retry_failed(db: Session, job: BackgroundJob) -> BackgroundJob:
             return existing
         raise TaskConflict("该资源已有任务正在执行，请先取消或等待完成") from exc
     wakeup.set()
+    from app.services.task_events import notify_task_event
+
+    notify_task_event()
     return retry
 
 
@@ -217,6 +229,9 @@ def finish_item(db: Session, job: BackgroundJob, item: BackgroundJobItem,
     db.expire(job, [*increments, 'updated_at'])
     if commit:
         db.commit()
+        from app.services.task_events import notify_task_event
+
+        notify_task_event()
 
 
 def add_item(db: Session, job: BackgroundJob, phase: str, key: str, label: str,

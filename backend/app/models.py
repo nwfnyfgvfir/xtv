@@ -125,7 +125,14 @@ class Library(Base):
 
 class MediaItem(Base):
     __tablename__ = "media_items"
-    __table_args__ = (UniqueConstraint("library_id", "path", name="uq_library_path"),)
+    __table_args__ = (
+        UniqueConstraint("library_id", "path", name="uq_library_path"),
+        Index("ix_media_lib_created", "library_id", "created_at", "id"),
+        Index("ix_media_release_date", "release_date"),
+        Index("ix_media_scraped_at", "scraped_at"),
+        Index("ix_media_subtitle_flag", "subtitle_flag"),
+        Index("ix_media_studio", "studio"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -196,6 +203,7 @@ class MediaActor(Base):
 
 class PlaybackProgress(Base):
     __tablename__ = "playback_progress"
+    __table_args__ = (Index("ix_progress_updated", "updated_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     media_id: Mapped[int] = mapped_column(ForeignKey("media_items.id", ondelete="CASCADE"), unique=True, nullable=False)

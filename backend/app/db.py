@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Generator
 
 from sqlalchemy import create_engine, event, inspect, text
@@ -9,6 +10,9 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+FTS5_ENABLED = False
+_FTS_TOKEN_RE = re.compile(r"[\w\u3040-\u30ff\u4e00-\u9fff]+", re.UNICODE)
 
 
 class Base(DeclarativeBase):
@@ -68,11 +72,138 @@ def _ensure_column(table: str, column: str, ddl_type: str, default_sql: str | No
         conn.execute(text(clause))
 
 
+def _ensure_indexes(bind_engine) -> None:
+    statements = [
+        "CREATE INDEX IF NOT EXISTS ix_media_lib_created ON media_items (library_id, created_at, id)",
+        "CREATE INDEX IF NOT EXISTS ix_media_release_date ON media_items (release_date)",
+        "CREATE INDEX IF NOT EXISTS ix_media_scraped_at ON media_items (scraped_at)",
+        "CREATE INDEX IF NOT EXISTS ix_media_subtitle_flag ON media_items (subtitle_flag)",
+        "CREATE INDEX IF NOT EXISTS ix_media_studio ON media_items (studio)",
+        "CREATE INDEX IF NOT EXISTS ix_progress_updated ON playback_progress (updated_at)",
+        "CREATE INDEX IF NOT EXISTS ix_media_actor_actor_id ON media_actors (actor_id)",
+    ]
+    if bind_engine.dialect.name == "sqlite":
+        statements.append(
+            "CREATE INDEX IF NOT EXISTS ix_media_number_norm ON media_items (upper(trim(number)))"
+        )
+    with bind_engine.begin() as conn:
+        for stmt in statements:
+            conn.execute(text(stmt))
+
+
+FTS_BUILT_KEY = "media_fts_built_v1"
+
+
+def ensure_fts5(bind_engine=None, session_factory=None) -> bool:
+    """Create external-content SQLite FTS5 index + sync triggers when available."""
+    global FTS5_ENABLED
+    bind_engine = bind_engine or engine
+    session_factory = session_factory or SessionLocal
+    if bind_engine.dialect.name != "sqlite":
+        FTS5_ENABLED = False
+        return False
+    try:
+        with bind_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(
+                        number,
+                        title,
+                        filename,
+                        studio,
+                        tags_json,
+                        content='media_items',
+                        content_rowid='id',
+                        tokenize='unicode61'
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS media_items_fts_ai AFTER INSERT ON media_items BEGIN
+                        INSERT INTO media_fts(rowid, number, title, filename, studio, tags_json)
+                        VALUES (new.id, new.number, new.title, new.filename, new.studio, new.tags_json);
+                    END
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS media_items_fts_ad AFTER DELETE ON media_items BEGIN
+                        INSERT INTO media_fts(media_fts, rowid, number, title, filename, studio, tags_json)
+                        VALUES ('delete', old.id, old.number, old.title, old.filename, old.studio, old.tags_json);
+                    END
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS media_items_fts_au
+                    AFTER UPDATE OF number, title, filename, studio, tags_json ON media_items BEGIN
+                        INSERT INTO media_fts(media_fts, rowid, number, title, filename, studio, tags_json)
+                        VALUES ('delete', old.id, old.number, old.title, old.filename, old.studio, old.tags_json);
+                        INSERT INTO media_fts(rowid, number, title, filename, studio, tags_json)
+                        VALUES (new.id, new.number, new.title, new.filename, new.studio, new.tags_json);
+                    END
+                    """
+                )
+            )
+        from app.models import AppSetting
+
+        with session_factory() as db:
+            flag = db.get(AppSetting, FTS_BUILT_KEY)
+            if not flag or flag.value != "1":
+                db.execute(text("INSERT INTO media_fts(media_fts) VALUES('rebuild')"))
+                db.merge(AppSetting(key=FTS_BUILT_KEY, value="1"))
+                db.commit()
+        FTS5_ENABLED = True
+        return True
+    except Exception:  # noqa: BLE001
+        logger.warning("SQLite FTS5 unavailable; falling back to ILIKE search", exc_info=True)
+        FTS5_ENABLED = False
+        return False
+
+
+def build_fts_match_query(raw: str) -> str | None:
+    """Build a safe prefix-AND FTS5 query string from user search input."""
+    tokens = _FTS_TOKEN_RE.findall((raw or "").strip())
+    if not tokens:
+        return None
+    parts = [f'"{tok.replace(chr(34), "")}"*' for tok in tokens[:12] if tok]
+    return " AND ".join(parts) if parts else None
+
+
+def fts_matching_media_ids(db: Session, raw_query: str) -> list[int] | None:
+    """Return matching media IDs via FTS5 when enabled and query yields hits, else None."""
+    if not FTS5_ENABLED or db.get_bind().dialect.name != "sqlite":
+        return None
+    match_expr = build_fts_match_query(raw_query)
+    if not match_expr:
+        return None
+    try:
+        rows = db.execute(
+            text("SELECT rowid FROM media_fts WHERE media_fts MATCH :q"),
+            {"q": match_expr},
+        ).fetchall()
+        if rows:
+            return [int(r[0]) for r in rows]
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def init_db() -> None:
     from app import models  # noqa: F401
 
     existing = inspect(engine)
-    old_scan_policy = "libraries" in existing.get_table_names() and "scan_mode" not in {c["name"] for c in existing.get_columns("libraries")}
+    old_scan_policy = "libraries" in existing.get_table_names() and "scan_mode" not in {
+        c["name"] for c in existing.get_columns("libraries")
+    }
     Base.metadata.create_all(bind=engine)
     # Lightweight migrations for existing SQLite DBs
     _ensure_column("libraries", "auto_scan_enabled", "BOOLEAN", "0")
@@ -84,13 +215,17 @@ def init_db() -> None:
     for column, ddl, default in (
         ("ts_policy", "VARCHAR(16)", "'auto'"),
         ("full_scan_interval_seconds", "INTEGER", "86400"),
-        ("next_full_scan_at", "DATETIME", None), ("file_settle_seconds", "INTEGER", None),
-        ("parent_fallback_depth", "INTEGER", None), ("ignore_dirs", "TEXT", None),
+        ("next_full_scan_at", "DATETIME", None),
+        ("file_settle_seconds", "INTEGER", None),
+        ("parent_fallback_depth", "INTEGER", None),
+        ("ignore_dirs", "TEXT", None),
     ):
         _ensure_column("libraries", column, ddl, default)
     for column, ddl, default in (
-        ("number_locked", "BOOLEAN", "0"), ("number_source", "VARCHAR(24)", None),
-        ("recognition_notes", "TEXT", None), ("recognition_version", "VARCHAR(64)", None),
+        ("number_locked", "BOOLEAN", "0"),
+        ("number_source", "VARCHAR(24)", None),
+        ("recognition_notes", "TEXT", None),
+        ("recognition_version", "VARCHAR(64)", None),
         ("file_mtime_ns", "VARCHAR(32)", None),
     ):
         _ensure_column("media_items", column, ddl, default)
@@ -104,13 +239,17 @@ def init_db() -> None:
     _ensure_column("libraries", "scan_mode", "VARCHAR(16)", "'native'")
     # Retain old columns for non-destructive upgrades, but retire every polling schedule.
     with engine.begin() as conn:
-        conn.execute(text(
-            "UPDATE libraries SET scan_mode='native', scan_interval_seconds=NULL, "
-            "scan_interval_hours=NULL, next_full_scan_at=NULL "
-            "WHERE scan_mode IS NULL OR scan_mode<>'native' OR scan_interval_seconds IS NOT NULL "
-            "OR scan_interval_hours IS NOT NULL OR next_full_scan_at IS NOT NULL"
-        ))
+        conn.execute(
+            text(
+                "UPDATE libraries SET scan_mode='native', scan_interval_seconds=NULL, "
+                "scan_interval_hours=NULL, next_full_scan_at=NULL "
+                "WHERE scan_mode IS NULL OR scan_mode<>'native' OR scan_interval_seconds IS NOT NULL "
+                "OR scan_interval_hours IS NOT NULL OR next_full_scan_at IS NOT NULL"
+            )
+        )
 
+    _ensure_indexes(engine)
+    ensure_fts5(engine, SessionLocal)
     _run_actor_dedupe_once()
 
 

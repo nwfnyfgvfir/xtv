@@ -1,33 +1,53 @@
 from __future__ import annotations
 
+from collections import Counter
 import json
-from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session, joinedload
 
-from app.db import get_db
-from app.deps import require_auth
-from app.models import Favorite, Library, MediaItem
 from app.api.tasks import conflict
-from app.services import task_store
+from app.db import fts_matching_media_ids, get_db
+from app.deps import require_auth
+from app.models import (
+    Actor,
+    ActorFavorite,
+    Favorite,
+    Library,
+    MediaActor,
+    MediaItem,
+    PlaybackProgress,
+    utcnow,
+)
 from app.schemas import (
     BatchDeleteFailure,
     BatchDeleteIn,
     BatchDeleteResult,
+    ContinueWatchingItem,
     MediaDetail,
+    MediaFacetsOut,
     MediaListItem,
     MediaListQuery,
+    MediaMetadataUpdate,
     PaginatedDuplicateGroups,
     PaginatedMedia,
     RenameIn,
     RescrapeIn,
     TaskOut,
 )
+from app.services import task_store
+from app.services.actors import normalize_actor_name, pick_canonical
 from app.services.duplicates import list_duplicate_groups
-from app.services.image_delivery import attach_media_images, actor_image_urls
+from app.services.image_delivery import (
+    actor_image_urls,
+    attach_media_images,
+    preload_actor_backups,
+    preload_media_backups,
+)
+from app.services.images import MAX_IMAGE_BYTES, store_image_bytes
+from app.services.library_revision import bump_revision
 from app.services.media_delete import delete_media_item
 from app.services.naming import source_name
 from app.services.scanner import rename_media_item
@@ -36,26 +56,48 @@ from app.services.sorting import media_order_by
 
 router = APIRouter()
 
+_IN_PROGRESS_MAX_RATIO = 0.97
+
 
 def _with_proxied_images(
     item: MediaItem,
     *,
     detail: bool = False,
     favorited: bool | None = None,
+    backup_map: dict[str, str] | None = None,
+    actor_backup_map: dict[str, str] | None = None,
 ) -> MediaListItem | MediaDetail:
     model = MediaDetail if detail else MediaListItem
     data = model.model_validate(item)
     data.number = source_name(item.filename)
-    attach_media_images(data, item)
+    attach_media_images(data, item, backup_map=backup_map)
     if detail and isinstance(data, MediaDetail):
         original_actors = {actor.id: actor for actor in item.actors}
         data.actors = [
-            a.model_copy(update=actor_image_urls(original_actors[a.id])) for a in data.actors
+            a.model_copy(
+                update=actor_image_urls(original_actors[a.id], backup_map=actor_backup_map)
+            )
+            for a in data.actors
         ]
     if favorited is None:
         favorited = item.favorite is not None
     data.favorited = bool(favorited)
     return data
+
+
+def _detail_response(db: Session, item: MediaItem, *, favorited: bool | None = None) -> MediaDetail:
+    actor_backups = preload_actor_backups(db, item.actors)
+    return _with_proxied_images(
+        item, detail=True, favorited=favorited, actor_backup_map=actor_backups
+    )  # type: ignore[return-value]
+
+
+def _in_progress_condition():
+    return (PlaybackProgress.position_sec >= 5.0) & (
+        PlaybackProgress.duration_sec.is_(None)
+        | (PlaybackProgress.duration_sec <= 0)
+        | ((PlaybackProgress.position_sec / PlaybackProgress.duration_sec) < _IN_PROGRESS_MAX_RATIO)
+    )
 
 
 @router.get("/duplicates", response_model=PaginatedDuplicateGroups)
@@ -68,6 +110,82 @@ def list_duplicates(
 ) -> PaginatedDuplicateGroups:
     """List groups of media that share the same 番号 (case-insensitive)."""
     return list_duplicate_groups(db, page=page, page_size=page_size, q=q)
+
+
+@router.get("/continue-watching", response_model=list[ContinueWatchingItem])
+def list_continue_watching(
+    _: Annotated[dict, Depends(require_auth)],
+    library_id: int | None = None,
+    limit: int = Query(12, ge=1, le=48),
+    db: Session = Depends(get_db),
+) -> list[ContinueWatchingItem]:
+    """List recently watched in-progress media items."""
+    query = (
+        db.query(MediaItem, PlaybackProgress)
+        .join(PlaybackProgress, PlaybackProgress.media_id == MediaItem.id)
+        .options(joinedload(MediaItem.favorite))
+        .filter(_in_progress_condition())
+    )
+    if library_id is not None:
+        query = query.filter(MediaItem.library_id == library_id)
+    rows = query.order_by(PlaybackProgress.updated_at.desc(), MediaItem.id.desc()).limit(limit).all()
+    media_objs = [m for m, _ in rows]
+    backup_map = preload_media_backups(db, media_objs)
+    out: list[ContinueWatchingItem] = []
+    for item, prog in rows:
+        base = _with_proxied_images(item, backup_map=backup_map)
+        dur = prog.duration_sec if prog.duration_sec and prog.duration_sec > 0 else None
+        pct = min(99.0, round((prog.position_sec / dur) * 100.0, 1)) if dur else 0.0
+        out.append(
+            ContinueWatchingItem(
+                **base.model_dump(),
+                position_sec=prog.position_sec,
+                duration_sec=dur,
+                progress_percent=pct,
+                last_watched_at=prog.updated_at,
+            )
+        )
+    return out
+
+
+@router.get("/facets", response_model=MediaFacetsOut)
+def get_media_facets(
+    _: Annotated[dict, Depends(require_auth)],
+    library_id: int | None = None,
+    db: Session = Depends(get_db),
+) -> MediaFacetsOut:
+    """Return top studios and tags for filter dropdowns."""
+    studio_q = db.query(func.trim(MediaItem.studio).label("s"), func.count(MediaItem.id).label("cnt")).filter(
+        MediaItem.studio.isnot(None), func.trim(MediaItem.studio) != ""
+    )
+    tag_q = db.query(MediaItem.tags_json).filter(
+        MediaItem.tags_json.isnot(None), MediaItem.tags_json != "", MediaItem.tags_json != "[]"
+    )
+    if library_id is not None:
+        studio_q = studio_q.filter(MediaItem.library_id == library_id)
+        tag_q = tag_q.filter(MediaItem.library_id == library_id)
+
+    studio_rows = (
+        studio_q.group_by(func.trim(MediaItem.studio))
+        .order_by(func.count(MediaItem.id).desc(), func.trim(MediaItem.studio).asc())
+        .limit(100)
+        .all()
+    )
+    studios = [str(s) for s, _ in studio_rows if s]
+
+    tag_counter: Counter[str] = Counter()
+    for (raw_json,) in tag_q.yield_per(500):
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, list):
+                for t in parsed:
+                    val = str(t).strip()
+                    if val:
+                        tag_counter[val] += 1
+        except (ValueError, TypeError):
+            continue
+    tags = [name for name, _ in sorted(tag_counter.items(), key=lambda kv: (-kv[1], kv[0]))[:120]]
+    return MediaFacetsOut(tags=tags, studios=studios)
 
 
 @router.post("/batch-delete", response_model=BatchDeleteResult)
@@ -110,6 +228,9 @@ def _list_media_page(
     library_id: int | None = None,
     scraped: bool | None = None,
     favorited: bool | None = None,
+    in_progress: bool | None = None,
+    tag: str | None = None,
+    studio: str | None = None,
     subtitle_flag: str | None = None,
     sort: str | None = None,
     page: int = 1,
@@ -118,15 +239,22 @@ def _list_media_page(
     query = db.query(MediaItem)
     if library_id is not None:
         query = query.filter(MediaItem.library_id == library_id)
-    if q:
-        like = f"%{q}%"
-        query = query.filter(
-            or_(
-                MediaItem.title.ilike(like),
-                MediaItem.number.ilike(like),
-                MediaItem.filename.ilike(like),
+    if q and q.strip():
+        clean_q = q.strip()
+        fts_ids = fts_matching_media_ids(db, clean_q)
+        if fts_ids is not None:
+            query = query.filter(MediaItem.id.in_(fts_ids))
+        else:
+            like = f"%{clean_q}%"
+            query = query.filter(
+                or_(
+                    MediaItem.title.ilike(like),
+                    MediaItem.number.ilike(like),
+                    MediaItem.filename.ilike(like),
+                    MediaItem.studio.ilike(like),
+                    MediaItem.tags_json.ilike(like),
+                )
             )
-        )
     if scraped is True:
         query = query.filter(MediaItem.scraped_at.isnot(None))
     elif scraped is False:
@@ -134,20 +262,55 @@ def _list_media_page(
     if favorited is True:
         query = query.join(Favorite, Favorite.media_id == MediaItem.id)
     elif favorited is False:
-        query = query.outerjoin(Favorite, Favorite.media_id == MediaItem.id).filter(Favorite.id.is_(None))
+        query = query.outerjoin(Favorite, Favorite.media_id == MediaItem.id).filter(
+            Favorite.id.is_(None)
+        )
+    if in_progress is True:
+        query = query.join(PlaybackProgress, PlaybackProgress.media_id == MediaItem.id).filter(
+            _in_progress_condition()
+        )
+    elif in_progress is False:
+        query = query.outerjoin(
+            PlaybackProgress, PlaybackProgress.media_id == MediaItem.id
+        ).filter(PlaybackProgress.id.is_(None) | (~_in_progress_condition()))
+    if tag and tag.strip():
+        clean_tag = tag.strip()
+        if db.get_bind().dialect.name == "sqlite":
+            query = query.filter(
+                MediaItem.tags_json.isnot(None),
+                text(
+                    "EXISTS (SELECT 1 FROM json_each("
+                    "CASE WHEN json_valid(media_items.tags_json) THEN media_items.tags_json ELSE '[]' END"
+                    ") WHERE json_each.value = :filter_tag)"
+                ).bindparams(filter_tag=clean_tag),
+            )
+        else:
+            query = query.filter(MediaItem.tags_json.ilike(f'%"{clean_tag}"%'))
+    if studio and studio.strip():
+        clean_studio = studio.strip().lower()
+        query = query.filter(
+            MediaItem.studio.isnot(None),
+            func.lower(func.trim(MediaItem.studio)) == clean_studio,
+        )
     if subtitle_flag:
         query = query.filter(MediaItem.subtitle_flag == subtitle_flag)
 
     total = query.with_entities(func.count(MediaItem.id)).scalar() or 0
+    order = (
+        [PlaybackProgress.updated_at.desc(), MediaItem.id.desc()]
+        if in_progress is True and not sort
+        else media_order_by(sort)
+    )
     items = (
         query.options(joinedload(MediaItem.favorite))
-        .order_by(*media_order_by(sort))
+        .order_by(*order)
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
     )
+    backup_map = preload_media_backups(db, items)
     return PaginatedMedia(
-        items=[_with_proxied_images(i) for i in items],  # type: ignore[list-item]
+        items=[_with_proxied_images(i, backup_map=backup_map) for i in items],  # type: ignore[list-item]
         total=total,
         page=page,
         page_size=page_size,
@@ -161,8 +324,14 @@ def list_media(
     library_id: int | None = None,
     scraped: bool | None = None,
     favorited: bool | None = None,
+    in_progress: bool | None = None,
+    tag: str | None = None,
+    studio: str | None = None,
     subtitle_flag: str | None = Query(None, description="e.g. C for Chinese subtitle"),
-    sort: str | None = Query(None, description="number_asc|number_desc|created_asc|created_desc|release_asc|release_desc"),
+    sort: str | None = Query(
+        None,
+        description="number_asc|number_desc|created_asc|created_desc|release_asc|release_desc",
+    ),
     page: int = Query(1, ge=1),
     page_size: int = Query(40, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -173,6 +342,9 @@ def list_media(
         library_id=library_id,
         scraped=scraped,
         favorited=favorited,
+        in_progress=in_progress,
+        tag=tag,
+        studio=studio,
         subtitle_flag=subtitle_flag,
         sort=sort,
         page=page,
@@ -188,8 +360,14 @@ def query_media_with_cache_buster(
     library_id: int | None = None,
     scraped: bool | None = None,
     favorited: bool | None = None,
+    in_progress: bool | None = None,
+    tag: str | None = None,
+    studio: str | None = None,
     subtitle_flag: str | None = Query(None, description="e.g. C for Chinese subtitle"),
-    sort: str | None = Query(None, description="number_asc|number_desc|created_asc|created_desc|release_asc|release_desc"),
+    sort: str | None = Query(
+        None,
+        description="number_asc|number_desc|created_asc|created_desc|release_asc|release_desc",
+    ),
     page: int = Query(1, ge=1),
     page_size: int = Query(40, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -201,6 +379,9 @@ def query_media_with_cache_buster(
         library_id=library_id,
         scraped=scraped,
         favorited=favorited,
+        in_progress=in_progress,
+        tag=tag,
+        studio=studio,
         subtitle_flag=subtitle_flag,
         sort=sort,
         page=page,
@@ -220,6 +401,9 @@ def query_media(
         library_id=body.library_id,
         scraped=body.scraped,
         favorited=body.favorited,
+        in_progress=body.in_progress,
+        tag=body.tag,
+        studio=body.studio,
         subtitle_flag=body.subtitle_flag,
         sort=body.sort,
         page=body.page,
@@ -241,12 +425,166 @@ def get_media(
     )
     if not item:
         raise HTTPException(404, "media not found")
-    return _with_proxied_images(item, detail=True)  # type: ignore[return-value]
+    return _detail_response(db, item)
+
+
+def _sync_manual_actors(db: Session, item: MediaItem, actor_names: list[str]) -> None:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in actor_names:
+        name = normalize_actor_name(raw)
+        if not name or len(name) > 256:
+            continue
+        key = name.casefold()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(name)
+
+    resolved: list[Actor] = []
+    for name in cleaned:
+        matches = (
+            db.query(Actor)
+            .filter(func.lower(func.trim(Actor.name)) == name.casefold())
+            .order_by(Actor.id.asc())
+            .all()
+        )
+        if matches:
+            resolved.append(pick_canonical(matches))
+        else:
+            actor = Actor(name=name)
+            db.add(actor)
+            db.flush()
+            resolved.append(actor)
+
+    item.actors = resolved
+    db.flush()
+
+    # Clean up unreferenced non-favorited actors
+    orphans = (
+        db.query(Actor)
+        .outerjoin(MediaActor, MediaActor.actor_id == Actor.id)
+        .outerjoin(ActorFavorite, ActorFavorite.actor_id == Actor.id)
+        .filter(MediaActor.actor_id.is_(None), ActorFavorite.id.is_(None))
+        .all()
+    )
+    for orphan in orphans:
+        db.delete(orphan)
+
+
+@router.patch("/{media_id}", response_model=MediaDetail)
+def update_media_metadata(
+    media_id: int,
+    body: MediaMetadataUpdate,
+    _: Annotated[dict, Depends(require_auth)],
+    db: Session = Depends(get_db),
+) -> MediaDetail:
+    """Manually edit metadata fields, tags, and actors for a media item."""
+    item = (
+        db.query(MediaItem)
+        .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite))
+        .filter(MediaItem.id == media_id)
+        .one_or_none()
+    )
+    if not item:
+        raise HTTPException(404, "media not found")
+
+    fields_set = body.model_fields_set
+    if "title" in fields_set:
+        item.title = (body.title or "").strip() or None
+    if "plot" in fields_set:
+        item.plot = (body.plot or "").strip() or None
+    if "studio" in fields_set:
+        item.studio = (body.studio or "").strip() or None
+    if "release_date" in fields_set:
+        item.release_date = (body.release_date or "").strip() or None
+    if "runtime" in fields_set:
+        item.runtime = body.runtime
+    if "score" in fields_set:
+        item.score = round(body.score, 1) if body.score is not None else None
+    if "tags" in fields_set:
+        clean_tags: list[str] = []
+        seen_tags: set[str] = set()
+        for t in body.tags or []:
+            val = str(t).strip()
+            if val and len(val) <= 64 and val not in seen_tags:
+                seen_tags.add(val)
+                clean_tags.append(val)
+        item.tags_json = json.dumps(clean_tags, ensure_ascii=False)
+        if any(tok in clean_tags for tok in ("中文字幕", "中字")):
+            item.subtitle_flag = "C"
+    if "actors" in fields_set:
+        _sync_manual_actors(db, item, body.actors or [])
+
+    if item.scraped_at is None and any(
+        [item.title, item.plot, item.studio, item.release_date, item.cover_url]
+    ):
+        item.scraped_at = utcnow()
+    item.updated_at = utcnow()
+    db.add(item)
+    db.commit()
+    bump_revision(item.library_id)
+
+    item = (
+        db.query(MediaItem)
+        .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite))
+        .filter(MediaItem.id == media_id)
+        .one()
+    )
+    return _detail_response(db, item)
+
+
+@router.post("/{media_id}/cover", response_model=MediaDetail)
+async def upload_media_cover(
+    media_id: int,
+    _: Annotated[dict, Depends(require_auth)],
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+) -> MediaDetail:
+    """Upload a custom cover image into /data/scraped-images and bind it to media_id."""
+    item = (
+        db.query(MediaItem)
+        .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite))
+        .filter(MediaItem.id == media_id)
+        .one_or_none()
+    )
+    if not item:
+        raise HTTPException(404, "media not found")
+
+    raw = await file.read(MAX_IMAGE_BYTES + 1)
+    if not raw:
+        raise HTTPException(400, "上传的图片文件为空")
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "图片体积超过 5 MiB 上限")
+
+    stored_url = store_image_bytes(raw)
+    if not stored_url:
+        raise HTTPException(400, "不支持的图片格式（仅支持 JPG、PNG、WebP、GIF、AVIF）")
+
+    item.cover_url = stored_url
+    item.thumb_url = stored_url
+    if item.scraped_at is None:
+        item.scraped_at = utcnow()
+    item.updated_at = utcnow()
+    db.add(item)
+    db.commit()
+    bump_revision(item.library_id)
+
+    item = (
+        db.query(MediaItem)
+        .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite))
+        .filter(MediaItem.id == media_id)
+        .one()
+    )
+    return _detail_response(db, item)
 
 
 @router.post("/{media_id}/rescrape-task", response_model=TaskOut, status_code=202)
-def enqueue_rescrape(media_id: int, _: Annotated[dict, Depends(require_auth)],
-                     body: RescrapeIn | None = None, db: Session = Depends(get_db)) -> TaskOut:
+def enqueue_rescrape(
+    media_id: int,
+    _: Annotated[dict, Depends(require_auth)],
+    body: RescrapeIn | None = None,
+    db: Session = Depends(get_db),
+) -> TaskOut:
     from urllib.parse import urlsplit
     from app.config import get_settings
 
@@ -267,8 +605,12 @@ def enqueue_rescrape(media_id: int, _: Annotated[dict, Depends(require_auth)],
             raise HTTPException(400, "invalid source URL") from None
         inputs["url"] = url
     try:
-        return task_store.task_out(db, task_store.enqueue(db, "rescrape", db.get(Library, item.library_id),
-            media_id=media_id, inputs=inputs))
+        return task_store.task_out(
+            db,
+            task_store.enqueue(
+                db, "rescrape", db.get(Library, item.library_id), media_id=media_id, inputs=inputs
+            ),
+        )
     except task_store.TaskConflict as exc:
         raise conflict(exc) from exc
 
@@ -327,7 +669,7 @@ async def rescrape_media(
         .filter(MediaItem.id == media_id)
         .one()
     )
-    return _with_proxied_images(item, detail=True)  # type: ignore[return-value]
+    return _detail_response(db, item)
 
 
 @router.post("/{media_id}/translate", response_model=MediaDetail)
@@ -379,6 +721,7 @@ async def translate_media(
     )
     db.add(item)
     db.commit()
+    bump_revision(item.library_id)
 
     item = (
         db.query(MediaItem)
@@ -386,7 +729,7 @@ async def translate_media(
         .filter(MediaItem.id == media_id)
         .one()
     )
-    return _with_proxied_images(item, detail=True)  # type: ignore[return-value]
+    return _detail_response(db, item)
 
 
 @router.delete("/{media_id}", status_code=204)
@@ -425,7 +768,7 @@ def favorite_media(
             .filter(MediaItem.id == media_id)
             .one()
         )
-    return _with_proxied_images(item, detail=True)  # type: ignore[return-value]
+    return _detail_response(db, item)
 
 
 @router.delete("/{media_id}/favorite", response_model=MediaDetail)
@@ -452,7 +795,7 @@ def unfavorite_media(
             .filter(MediaItem.id == media_id)
             .one()
         )
-    return _with_proxied_images(item, detail=True, favorited=False)  # type: ignore[return-value]
+    return _detail_response(db, item, favorited=False)
 
 
 @router.put("/{media_id}/rename", response_model=MediaDetail)
@@ -483,4 +826,4 @@ def rename_media(
         .filter(MediaItem.id == media_id)
         .one()
     )
-    return _with_proxied_images(item, detail=True)  # type: ignore[return-value]
+    return _detail_response(db, item)

@@ -69,6 +69,15 @@ const router = createRouter({
   },
 })
 
+export function safeRedirectPath(raw: unknown): string {
+  if (typeof raw !== 'string') return '/'
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '/'
+  }
+  return trimmed
+}
+
 router.beforeEach(async (to) => {
   await ensureAuthReady()
   const { authEnabled, isAuthenticated } = useAuth()
@@ -76,8 +85,7 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   if (to.name === 'login' && authEnabled.value && isAuthenticated.value) {
-    const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : '/'
-    return redirect || '/'
+    return safeRedirectPath(to.query.redirect)
   }
   return true
 })

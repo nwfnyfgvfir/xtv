@@ -10,26 +10,36 @@ from app.db import get_db
 from app.deps import require_auth
 from app.models import Actor, ActorFavorite, Favorite, MediaActor, MediaItem
 from app.schemas import ActorListItem, MediaListItem, PaginatedActors, PaginatedMedia
-from app.services.image_delivery import attach_media_images, actor_image_urls
+from app.services.image_delivery import (
+    actor_image_urls,
+    attach_media_images,
+    preload_actor_backups,
+    preload_media_backups,
+)
 from app.services.sorting import media_order_by
 
 router = APIRouter(prefix="/favorites", tags=["favorites"])
 
 
-def _to_item(item: MediaItem) -> MediaListItem:
+def _to_item(item: MediaItem, *, backup_map: dict[str, str] | None = None) -> MediaListItem:
     data = MediaListItem.model_validate(item)
-    attach_media_images(data, item)
+    attach_media_images(data, item, backup_map=backup_map)
     data.favorited = True
     return data
 
 
-def _to_actor_item(actor: Actor, media_count: int) -> ActorListItem:
+def _to_actor_item(
+    actor: Actor,
+    media_count: int,
+    *,
+    backup_map: dict[str, str] | None = None,
+) -> ActorListItem:
     return ActorListItem(
         id=actor.id,
         name=actor.name,
         provider=actor.provider,
         provider_id=actor.provider_id,
-        **actor_image_urls(actor),
+        **actor_image_urls(actor, backup_map=backup_map),
         media_count=media_count,
         favorited=True,
     )
@@ -53,8 +63,9 @@ def list_favorites(
         .limit(page_size)
         .all()
     )
+    backup_map = preload_media_backups(db, items)
     return PaginatedMedia(
-        items=[_to_item(i) for i in items],
+        items=[_to_item(i, backup_map=backup_map) for i in items],
         total=total,
         page=page,
         page_size=page_size,
@@ -85,8 +96,11 @@ def list_favorite_actors(
         .limit(page_size)
         .all()
     )
+    backup_map = preload_actor_backups(db, [actor for actor, _ in rows])
     return PaginatedActors(
-        items=[_to_actor_item(actor, int(cnt or 0)) for actor, cnt in rows],
+        items=[
+            _to_actor_item(actor, int(cnt or 0), backup_map=backup_map) for actor, cnt in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,

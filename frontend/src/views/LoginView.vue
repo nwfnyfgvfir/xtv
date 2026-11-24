@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuth } from '@/composables/useAuth'
+import { safeRedirectPath } from '@/router'
 import { getErrorMessage } from '@/utils/errors'
 
 const password = ref('')
@@ -16,8 +17,7 @@ async function onSubmit() {
   try {
     await login(password.value)
     ElMessage.success('登录成功')
-    const redirect = (route.query.redirect as string) || '/'
-    await router.replace(redirect)
+    await router.replace(safeRedirectPath(route.query.redirect))
   } catch (e: unknown) {
     ElMessage.error(getErrorMessage(e, '密码错误或登录失败'))
   } finally {

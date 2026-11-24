@@ -16,6 +16,7 @@ from app.logging_setup import configure_logging
 from app.services.watcher import start_watcher, stop_watcher
 from app.services.task_runner import runner as task_runner
 from app.services.image_backups import worker as image_backup_worker
+from app.services.http_client import close_loop_client, register_loop_client
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -31,12 +32,15 @@ async def lifespan(_app: FastAPI):
     from app.api.settings import apply_persisted_overrides
 
     apply_persisted_overrides()
+    register_loop_client()
     settings = get_settings()
     settings.media_root_path.mkdir(parents=True, exist_ok=True)
     (settings.media_root_path / "local").mkdir(parents=True, exist_ok=True)
     (settings.media_root_path / "strm").mkdir(parents=True, exist_ok=True)
     if not settings.auth_enabled:
         logger.warning("ADMIN_PASSWORD empty — API auth is DISABLED (dev mode)")
+    else:
+        _ = settings.resolved_jwt_secret
     task_runner.start()
     image_backup_worker.start()
     try:
@@ -50,15 +54,17 @@ async def lifespan(_app: FastAPI):
         stop_watcher()
     except Exception:  # noqa: BLE001
         logger.exception("Failed to stop filesystem watcher")
+    await close_loop_client()
 
 
 settings = get_settings()
 app = FastAPI(title="TV", version=settings.version, lifespan=lifespan)
 
+_cors_origins = settings.cors_origin_list or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list or ["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials="*" not in _cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -71,6 +77,7 @@ _NO_STORE_API_PREFIXES = (
     "/api/favorites",
     "/api/settings",
     "/api/scan",
+    "/api/tasks",
 )
 
 

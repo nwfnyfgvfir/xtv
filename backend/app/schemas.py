@@ -118,10 +118,36 @@ class MediaListQuery(BaseModel):
     library_id: int | None = None
     scraped: bool | None = None
     favorited: bool | None = None
+    in_progress: bool | None = None
+    tag: str | None = None
+    studio: str | None = None
     subtitle_flag: str | None = None
     sort: str | None = None
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=40, ge=1, le=200)
+
+
+class ContinueWatchingItem(MediaListItem):
+    position_sec: float = 0
+    duration_sec: float | None = None
+    progress_percent: float = 0
+    last_watched_at: datetime | None = None
+
+
+class MediaFacetsOut(BaseModel):
+    tags: list[str] = []
+    studios: list[str] = []
+
+
+class MediaMetadataUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=512)
+    plot: str | None = Field(default=None, max_length=20000)
+    studio: str | None = Field(default=None, max_length=256)
+    release_date: str | None = Field(default=None, max_length=32)
+    runtime: int | None = Field(default=None, ge=0, le=100000)
+    score: float | None = Field(default=None, ge=0, le=10)
+    tags: list[str] | None = None
+    actors: list[str] | None = None
 
 
 class RescrapeIn(BaseModel):

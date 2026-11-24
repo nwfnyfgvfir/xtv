@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import VideoPlayer from '@/components/VideoPlayer.vue'
 import CoverPlaceholder from '@/components/CoverPlaceholder.vue'
 import FallbackImage from '@/components/FallbackImage.vue'
+import MediaEditDialog from '@/components/MediaEditDialog.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { isActiveTask, useTasks } from '@/composables/useTasks'
 import ExternalPlayersBar from '@/components/ExternalPlayersBar.vue'
@@ -29,12 +30,14 @@ import { useCoverImage } from '@/composables/useCoverImage'
 import { mediaImageCandidates } from '@/utils/imageCandidates'
 
 const props = defineProps<{ id: string }>()
+const route = useRoute()
 const router = useRouter()
 const item = ref<MediaDetail | null>(null)
 const play = ref<PlayInfo | null>(null)
 const loading = ref(false)
 const playing = ref(false)
 const coverPreviewVisible = ref(false)
+const editVisible = ref(false)
 const favLoading = ref(false)
 const playLoading = ref(false)
 const { tasks, acceptTask, panelOpen } = useTasks()
@@ -131,6 +134,27 @@ const canTranslate = computed(() => {
   return tags.value.length > 0
 })
 
+function onMetadataSaved(updated: MediaDetail) {
+  item.value = updated
+  resetCover()
+}
+
+function filterByStudio(studioName: string) {
+  if (!item.value || !studioName) return
+  void router.push({
+    path: '/',
+    query: { library: String(item.value.library_id), studio: studioName },
+  })
+}
+
+function filterByTag(tagName: string) {
+  if (!item.value || !tagName) return
+  void router.push({
+    path: '/',
+    query: { library: String(item.value.library_id), tag: tagName },
+  })
+}
+
 async function load() {
   loading.value = true
   coverPreviewVisible.value = false
@@ -139,6 +163,9 @@ async function load() {
   play.value = null
   try {
     item.value = await getMedia(Number(props.id))
+    if (route.query.autoplay === '1' && item.value) {
+      void onPlay()
+    }
   } catch (e: unknown) {
     ElMessage.error(getErrorMessage(e, '加载详情失败'))
   } finally {
@@ -419,17 +446,29 @@ watch(() => props.id, load)
             <span v-if="item.runtime"
               ><AppIcon name="clock" :size="13" />{{ item.runtime }} 分钟</span
             >
-            <span v-if="item.studio">{{ item.studio }}</span>
+            <button
+              v-if="item.studio"
+              type="button"
+              class="studio-link"
+              title="查看该片商全部影片"
+              @click="filterByStudio(item.studio)"
+            >
+              {{ item.studio }}
+            </button>
           </div>
           <div v-if="tags.length" class="tags" role="list" aria-label="影片标签">
-            <span
+            <button
               v-for="tag in tags"
               :key="tag"
-              class="tag"
+              type="button"
+              class="tag tag-btn"
               :class="{ accent: tag === '中文字幕' || tag === '中字' }"
               role="listitem"
-              >{{ tag }}</span
+              :title="`按标签「${tag}」筛选`"
+              @click="filterByTag(tag)"
             >
+              {{ tag }}
+            </button>
           </div>
           <div class="primary-actions">
             <button type="button" class="btn-play" :disabled="playLoading" @click="onPlay">
@@ -452,6 +491,13 @@ watch(() => props.id, load)
                 name="heart"
                 :size="18"
               /><span>{{ item.favorited ? '已收藏' : '收藏影片' }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn-fav btn-edit"
+              @click="editVisible = true"
+            >
+              <AppIcon name="edit" :size="17" /><span>编辑信息</span>
             </button>
           </div>
           <ExternalPlayersBar
@@ -649,6 +695,7 @@ watch(() => props.id, load)
           ></template
         >
       </el-dialog>
+      <MediaEditDialog v-model="editVisible" :media="item" @saved="onMetadataSaved" />
     </template>
     <div v-else class="detail-empty">
       <AppIcon name="film" :size="36" />
@@ -659,6 +706,31 @@ watch(() => props.id, load)
   </div>
 </template>
 <style scoped>
+.studio-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.studio-link:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+.tag-btn {
+  background: transparent;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+.tag-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
 .top-actions {
   display: flex;
   justify-content: space-between;

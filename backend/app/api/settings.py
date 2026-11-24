@@ -296,8 +296,11 @@ async def get_app_settings(
     extra = {
         k: v
         for k, v in db_map.items()
-        if k not in OVERRIDE_KEYS and k not in _RETIRED_SOURCE_SETTINGS
-        and k != _PROVIDERS_CACHE_KEY and not k.startswith(_SCRAPER_CACHE_PREFIXES)
+        if k not in OVERRIDE_KEYS
+        and k not in _RETIRED_SOURCE_SETTINGS
+        and k not in {"actors_deduped_v1", "image_backups_backfilled_v1", "media_fts_built_v1"}
+        and k != _PROVIDERS_CACHE_KEY
+        and not k.startswith(_SCRAPER_CACHE_PREFIXES)
     }
     provider = db_map.get("metatube_provider", s.metatube_provider)
     priority = parse_priority_list(

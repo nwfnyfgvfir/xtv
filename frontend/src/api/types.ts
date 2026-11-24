@@ -81,6 +81,44 @@ export interface PaginatedMedia {
   page_size: number
 }
 
+export interface ContinueWatchingItem extends MediaListItem {
+  position_sec: number
+  duration_sec?: number | null
+  progress_percent: number
+  last_watched_at?: string | null
+}
+
+export interface MediaFacets {
+  tags: string[]
+  studios: string[]
+}
+
+export interface MediaMetadataUpdate {
+  title?: string | null
+  plot?: string | null
+  studio?: string | null
+  release_date?: string | null
+  runtime?: number | null
+  score?: number | null
+  tags?: string[]
+  actors?: string[]
+}
+
+export interface ImageBackupStatus {
+  saved: number
+  pending: number
+  running: number
+  orphan_files?: number
+  orphan_bytes?: number
+}
+
+export interface ImageBackupCleanupResult {
+  deleted_records: number
+  deleted_files: number
+  freed_bytes: number
+  status: ImageBackupStatus
+}
+
 export interface DuplicateMediaItem extends MediaListItem {
   path: string
   file_size?: number | null

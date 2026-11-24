@@ -1,17 +1,29 @@
 import { computed, ref } from 'vue'
-import { listTasks, taskAction, deleteTaskRecord, clearTaskHistory } from '@/api/tasks'
+import {
+  clearTaskHistory,
+  deleteTaskRecord,
+  getTasksOverview,
+  taskAction,
+  type TasksOverview,
+} from '@/api/tasks'
 import type { BackgroundTask } from '@/api/types'
+import { useAuth } from '@/composables/useAuth'
 import { getErrorMessage } from '@/utils/errors'
 
 const tasks = ref<BackgroundTask[]>([])
+const libraryRevisions = ref<Record<string, number>>({})
 const panelOpen = ref(false)
 const connectionError = ref('')
 const busy = ref('')
+
 let timer: number | undefined
+let streamTimer: number | undefined
 let enabled = false
 let generation = 0
 let flight: Promise<void> | null = null
-let controller: AbortController | null = null
+let pollController: AbortController | null = null
+let streamController: AbortController | null = null
+let sseActive = false
 
 export function isActiveTask(task: BackgroundTask) {
   return ['pending', 'running', 'cancelling'].includes(task.status)
@@ -38,9 +50,36 @@ export function taskTitle(task: BackgroundTask): string {
   return { scan: '扫描媒体库', rescrape_pending: '批量补刮', rescrape: '单片重刮' }[task.kind]
 }
 
-function schedule(delay = 2000) {
+function applyOverview(payload: TasksOverview, knownAtStart?: Set<string>) {
+  const merged = new Map<string, BackgroundTask>()
+  for (const task of payload.tasks || []) {
+    const previous = merged.get(task.job_id)
+    if (!previous || task.updated_at > previous.updated_at) merged.set(task.job_id, task)
+  }
+  if (knownAtStart) {
+    for (const task of tasks.value) {
+      const previous = merged.get(task.job_id)
+      if (previous ? task.updated_at > previous.updated_at : !knownAtStart.has(task.job_id)) {
+        merged.set(task.job_id, task)
+      }
+    }
+  }
+  tasks.value = [...merged.values()].sort(
+    (a, b) =>
+      Number(isActiveTask(b)) - Number(isActiveTask(a)) ||
+      b.created_at.localeCompare(a.created_at),
+  )
+  if (payload.library_revisions) {
+    libraryRevisions.value = payload.library_revisions
+  }
+  connectionError.value = ''
+}
+
+function scheduleFallbackPoll(delay = 3000) {
   window.clearTimeout(timer)
-  if (enabled) timer = window.setTimeout(() => void refreshTasks(), delay)
+  if (enabled && !sseActive) {
+    timer = window.setTimeout(() => void refreshTasks(), delay)
+  }
 }
 
 export function refreshTasks(): Promise<void> {
@@ -48,65 +87,121 @@ export function refreshTasks(): Promise<void> {
   const version = generation
   const knownAtStart = new Set(tasks.value.map((task) => task.job_id))
   const requestController = new AbortController()
-  controller = requestController
-  const signal = requestController.signal
+  pollController = requestController
   flight = (async () => {
     try {
-      const [recent, active] = await Promise.all([
-        listTasks(undefined, signal),
-        listTasks({ active_only: true, limit: 200 }, signal),
-      ])
+      const overview = await getTasksOverview(requestController.signal)
       if (version !== generation) return
-      const merged = new Map<string, BackgroundTask>()
-      for (const task of [...recent, ...active]) {
-        const previous = merged.get(task.job_id)
-        if (!previous || task.updated_at > previous.updated_at) merged.set(task.job_id, task)
-      }
-      // An older in-flight response must not erase a just-submitted task or action.
-      for (const task of tasks.value) {
-        const previous = merged.get(task.job_id)
-        if (previous ? task.updated_at > previous.updated_at : !knownAtStart.has(task.job_id))
-          merged.set(task.job_id, task)
-      }
-      tasks.value = [...merged.values()].sort(
-        (a, b) =>
-          Number(isActiveTask(b)) - Number(isActiveTask(a)) ||
-          b.created_at.localeCompare(a.created_at),
-      )
-      connectionError.value = ''
+      applyOverview(overview, knownAtStart)
     } catch (error) {
       requestController.abort()
-      if (version === generation)
+      if (version === generation) {
         connectionError.value = getErrorMessage(error, '暂时无法获取进度，连接恢复后会自动重试')
+      }
     } finally {
       if (version === generation) {
         flight = null
-        schedule(tasks.value.some(isActiveTask) || connectionError.value ? 2000 : 10000)
+        if (!sseActive) {
+          scheduleFallbackPoll(
+            tasks.value.some(isActiveTask) || connectionError.value ? 2000 : 12000,
+          )
+        }
       }
     }
   })()
   return flight
 }
 
+async function connectTaskStream() {
+  if (!enabled || typeof fetch === 'undefined') {
+    scheduleFallbackPoll(1000)
+    return
+  }
+  streamController?.abort()
+  const controller = new AbortController()
+  streamController = controller
+  const version = generation
+  const { authHeader } = useAuth()
+
+  try {
+    const response = await fetch('/api/tasks/stream', {
+      method: 'GET',
+      headers: {
+        Accept: 'text/event-stream',
+        ...authHeader(),
+      },
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+    if (!response.ok || !response.body) {
+      throw new Error(`SSE HTTP ${response.status}`)
+    }
+    sseActive = true
+    window.clearTimeout(timer)
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    while (enabled && version === generation) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let boundary = buffer.indexOf('\n\n')
+      while (boundary >= 0) {
+        const block = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        for (const line of block.split('\n')) {
+          if (line.startsWith('data:')) {
+            const raw = line.slice(5).trim()
+            if (raw) {
+              try {
+                const parsed = JSON.parse(raw) as TasksOverview
+                if (version === generation) applyOverview(parsed)
+              } catch {
+                /* ignore malformed frame */
+              }
+            }
+          }
+        }
+        boundary = buffer.indexOf('\n\n')
+      }
+    }
+  } catch {
+    /* fall back to overview polling while reconnecting SSE */
+  } finally {
+    if (streamController === controller) {
+      sseActive = false
+    }
+    if (enabled && version === generation) {
+      scheduleFallbackPoll(2000)
+      window.clearTimeout(streamTimer)
+      streamTimer = window.setTimeout(() => void connectTaskStream(), 5000)
+    }
+  }
+}
+
 export function startTaskPolling() {
   if (enabled) return
   enabled = true
-  void refreshTasks()
+  void connectTaskStream()
 }
 
 export function stopTaskPolling() {
   enabled = false
+  sseActive = false
   generation++
-  controller?.abort()
+  pollController?.abort()
+  streamController?.abort()
   flight = null
   window.clearTimeout(timer)
+  window.clearTimeout(streamTimer)
   tasks.value = []
   panelOpen.value = false
 }
 
 export function acceptTask(task: BackgroundTask) {
   tasks.value = [task, ...tasks.value.filter((row) => row.job_id !== task.job_id)]
-  schedule(500)
+  if (!sseActive) scheduleFallbackPoll(400)
 }
 
 export function useTasks() {
@@ -118,13 +213,12 @@ export function useTasks() {
       if (task) await deleteTaskRecord(task.job_id)
       else await clearTaskHistory()
       if (version !== generation) return
-      generation++
-      controller?.abort()
+      pollController?.abort()
       flight = null
       tasks.value = task
         ? tasks.value.filter((row) => row.job_id !== task.job_id)
         : tasks.value.filter(isActiveTask)
-      await refreshTasks()
+      if (!sseActive) await refreshTasks()
     } finally {
       busy.value = ''
     }
@@ -134,13 +228,14 @@ export function useTasks() {
     busy.value = task.job_id
     try {
       acceptTask(await taskAction(task.job_id, action))
-      await refreshTasks()
+      if (!sseActive) await refreshTasks()
     } finally {
       busy.value = ''
     }
   }
   return {
     tasks,
+    libraryRevisions,
     activeTasks: computed(() => tasks.value.filter(isActiveTask)),
     panelOpen,
     connectionError,

@@ -423,6 +423,8 @@ def _parallel_steps(factory, job_id, item_ids, stop, pool):
 
 def execute_job(job_id: str, factory=None, stop: threading.Event | None = None,
                 *, step_pool=None, concurrency: int = 1) -> None:
+    from app.services.task_events import notify_task_event
+
     factory = factory or SessionLocal
     with factory() as db:
         claimed = db.query(BackgroundJob).filter_by(job_id=job_id, status="pending").update(
@@ -430,10 +432,12 @@ def execute_job(job_id: str, factory=None, stop: threading.Event | None = None,
         db.commit()
         if not claimed:
             return
+    notify_task_event()
     task_control.register(job_id)
     try:
         _check_stop(factory, job_id, stop)
         _manifest(factory, job_id, stop)
+        notify_task_event()
         while True:
             _check_stop(factory, job_id, stop)
             with factory() as db:
@@ -448,6 +452,7 @@ def execute_job(job_id: str, factory=None, stop: threading.Event | None = None,
                     job.active_key, job.current, job.finished_at = None, None, utcnow()
                     job.message = f"处理完成：成功 {job.succeeded}，失败 {job.failed}，跳过 {job.skipped}"
                     db.commit()
+                    notify_task_event()
                     return
                 item_id = next_id[0]
                 phase = db.get(BackgroundJobItem, item_id).phase
@@ -469,6 +474,7 @@ def execute_job(job_id: str, factory=None, stop: threading.Event | None = None,
             job.message = "已取消，可继续未完成条目" if exc.cancelled else "服务已停止，可继续未完成条目"
             db.query(BackgroundJobItem).filter_by(job_id=job_id, status="running").update({"status": "pending"})
             db.commit()
+        notify_task_event()
     except Exception as exc:
         logger.exception("Task failed job=%s", job_id)
         with factory() as db:
@@ -477,6 +483,7 @@ def execute_job(job_id: str, factory=None, stop: threading.Event | None = None,
             db.query(BackgroundJobItem).filter_by(job_id=job_id, status="running").update({"status": "pending"})
             job.message = "执行失败：" + _safe_error(exc)
             db.commit()
+        notify_task_event()
     finally:
         task_control.unregister(job_id)
         task_control.clear(job_id)

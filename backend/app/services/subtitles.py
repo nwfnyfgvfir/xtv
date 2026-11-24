@@ -170,6 +170,8 @@ def resolve_sidecar_file(media_path: Path, filename: str) -> Path:
 
 def build_subtitle_tracks(media_id: int, media_path: Path) -> list[dict]:
     """Build serializable track dicts for PlayInfo (url relative to API root)."""
+    from app.services.auth import append_stream_signature
+
     paths = discover_sidecar_subtitles(media_path)
     if not paths:
         return []
@@ -177,10 +179,12 @@ def build_subtitle_tracks(media_id: int, media_path: Path) -> list[dict]:
     tracks: list[dict] = []
     for sub_path, is_default in sort_and_pick_default(paths):
         typ = subtitle_type(sub_path)
+        raw_url = f"/api/stream/{media_id}/subtitle?file={quote(sub_path.name)}"
+        signed_url = append_stream_signature(raw_url, media_id, sub_file=sub_path.name)
         tracks.append(
             {
                 "name": subtitle_display_name(stem, sub_path),
-                "url": f"/api/stream/{media_id}/subtitle?file={quote(sub_path.name)}",
+                "url": signed_url,
                 "type": typ,
                 "filename": sub_path.name,
                 "default": is_default,

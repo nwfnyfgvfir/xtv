@@ -2,9 +2,18 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getHealth, getImageBackupStatus, getMovieProviders, getSettings, testScraper, updateSettings } from '@/api/media'
+import {
+  cleanupImageBackups,
+  getHealth,
+  getImageBackupStatus,
+  getMovieProviders,
+  getSettings,
+  testScraper,
+  updateSettings,
+} from '@/api/media'
 import type { Health, ImageProxyMode, ScrapeSource, ScraperTestResult, Settings, TranslateProvider } from '@/api/types'
 import { getErrorMessage } from '@/utils/errors'
+import { formatFileSize } from '@/utils/format'
 import { APP_VERSION } from '@/utils/version'
 import AppIcon from '@/components/AppIcon.vue'
 import LibraryOrderList from '@/components/LibraryOrderList.vue'
@@ -52,6 +61,7 @@ const lastSavedAt = ref('')
 const activeSection = ref('metadata')
 const imageBackups = ref<Awaited<ReturnType<typeof getImageBackupStatus>> | null>(null)
 const imageBackupsLoading = ref(false)
+const imageCleanupLoading = ref(false)
 async function refreshImageBackups() {
   imageBackupsLoading.value = true
   try {
@@ -60,6 +70,22 @@ async function refreshImageBackups() {
     ElMessage.error(getErrorMessage(error, '获取图片备份状态失败'))
   } finally {
     imageBackupsLoading.value = false
+  }
+}
+async function runCleanupBackups() {
+  if (imageCleanupLoading.value) return
+  imageCleanupLoading.value = true
+  try {
+    const res = await cleanupImageBackups()
+    imageBackups.value = res.status
+    const sizeText = formatFileSize(res.freed_bytes) || '0 B'
+    ElMessage.success(
+      `清理完成：移除 ${res.deleted_files} 个孤立文件、${res.deleted_records} 条冗余记录（释放 ${sizeText}）`,
+    )
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '清理未引用图片失败'))
+  } finally {
+    imageCleanupLoading.value = false
   }
 }
 watch(activeSection, (section) => {
@@ -257,10 +283,10 @@ function applySettingsToForm(s: Settings) {
   initialSnapshot.value = JSON.stringify(form.value)
 }
 
-async function refreshHealth() {
+async function refreshHealth(force = false) {
   healthChecking.value = true
   try {
-    health.value = await getHealth()
+    health.value = await getHealth(force)
   } catch {
     health.value = null
   } finally {
@@ -954,7 +980,22 @@ onMounted(() => {
             本站代理优先复用永久备份，缺失时获取原图；远程代理按模板加载，失败后使用本地备份。来源仅提供内嵌图片时，直接使用本地图片。
           </p>
           <p class="section-note">封面和头像统一自动备份到 /data/scraped-images，无需额外开启缓存；保留 /data 挂载即可跨容器升级保留。已有永久备份继续可用。</p>
-          <p v-if="imageBackups" class="section-note" role="status">远程图片备份：已完成 {{ imageBackups.saved || 0 }} · 下载中 {{ imageBackups.running || 0 }} · 待下载或重试 {{ imageBackups.pending || 0 }}</p>
+          <p v-if="imageBackups" class="section-note" role="status">
+            远程图片备份：已完成 {{ imageBackups.saved || 0 }} · 下载中 {{ imageBackups.running || 0 }} · 待下载或重试 {{ imageBackups.pending || 0 }}
+            <template v-if="imageBackups.orphan_files">
+              · 未引用可清理 {{ imageBackups.orphan_files }} 张（{{ formatFileSize(imageBackups.orphan_bytes) || '0 B' }}）
+            </template>
+          </p>
+          <div class="section-note">
+            <el-button
+              size="small"
+              :loading="imageCleanupLoading"
+              :disabled="Boolean(imageBackups?.running)"
+              @click="runCleanupBackups"
+            >
+              <AppIcon name="trash" :size="14" />清理未引用图片备份
+            </el-button>
+          </div>
           <p v-if="showExternalTpl && needsMovieIdentity" class="section-note">此模板需要 MetaTube 影片来源标识；Stash 图片和无影片标识的头像将直连原图，失败后使用本地备份。只含 {url} 的模板可用于所有来源。</p>
         </section>
         <section
@@ -967,7 +1008,7 @@ onMounted(() => {
               <h2 id="system-heading">系统状态</h2>
               <p>查看连接、目录监听与服务信息。</p>
             </div>
-            <el-button :loading="healthChecking" @click="refreshHealth"
+            <el-button :loading="healthChecking" @click="refreshHealth(true)"
               ><AppIcon name="refresh" :size="14" />刷新状态</el-button
             >
           </header>

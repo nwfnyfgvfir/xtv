@@ -89,6 +89,8 @@ nano .env   # 或 vim
 | `TV_IMAGE` | GHCR 镜像，如 `ghcr.io/<owner>/<repo>:latest` 或 `:0.1.0` |
 | `METATUBE_BASE_URL` | MetaTube 根地址 |
 | `METATUBE_TOKEN` | Bearer Token |
+| `ADMIN_PASSWORD` | 管理员登录密码（公网部署强烈建议设置；开启后流媒体与图片代理自动启用签名校验） |
+| `JWT_SECRET` | 签名密钥；未改或留空时自动在 `/data/.jwt_secret` 生成并持久化随机密钥 |
 | `HOST_PORT` | 宿主机端口，默认 `8000` |
 | `CORS_ORIGINS` | 生产同源可填 `*`；反代固定域名可写 `https://tv.example.com` |
 

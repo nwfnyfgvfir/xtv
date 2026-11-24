@@ -2,28 +2,37 @@ import client from './client'
 import type {
   Actor,
   AuthStatus,
+  BackgroundTask,
   BatchDeleteResult,
   BrowseDirsOut,
+  ContinueWatchingItem,
   Health,
+  ImageBackupCleanupResult,
+  ImageBackupStatus,
   Library,
   LoginResult,
   MediaDetail,
+  MediaFacets,
+  MediaMetadataUpdate,
   PaginatedActors,
   PaginatedDuplicateGroups,
   PaginatedMedia,
   PlayInfo,
   Progress,
   ScanJob,
-  BackgroundTask,
-  Settings,
   ScrapeSource,
   ScraperTestResult,
+  Settings,
 } from './types'
 
-export const getHealth = () => client.get<Health>('/health').then((r) => r.data)
+export const getHealth = (refresh = false) =>
+  client.get<Health>('/health', { params: refresh ? { refresh: true } : undefined }).then((r) => r.data)
 
 export const getImageBackupStatus = () =>
-  client.get<{ saved: number; pending: number; running: number }>('/images/backups').then((r) => r.data)
+  client.get<ImageBackupStatus>('/images/backups').then((r) => r.data)
+
+export const cleanupImageBackups = () =>
+  client.post<ImageBackupCleanupResult>('/images/backups/cleanup').then((r) => r.data)
 
 export const getAuthStatus = () => client.get<AuthStatus>('/auth/status').then((r) => r.data)
 
@@ -75,6 +84,9 @@ export const listMedia = (params: {
   library_id?: number
   scraped?: boolean
   favorited?: boolean
+  in_progress?: boolean
+  tag?: string
+  studio?: string
   subtitle_flag?: string
   sort?: string
   page?: number
@@ -84,7 +96,26 @@ export const listMedia = (params: {
     .get<PaginatedMedia>(`/media/query/${Date.now()}-${mediaListRequestSeq++}`, { params })
     .then((r) => r.data)
 
+export const listContinueWatching = (params?: { library_id?: number; limit?: number }) =>
+  client.get<ContinueWatchingItem[]>('/media/continue-watching', { params }).then((r) => r.data)
+
+export const getMediaFacets = (params?: { library_id?: number }) =>
+  client.get<MediaFacets>('/media/facets', { params }).then((r) => r.data)
+
 export const getMedia = (id: number) => client.get<MediaDetail>(`/media/${id}`).then((r) => r.data)
+
+export const updateMediaMetadata = (id: number, body: MediaMetadataUpdate) =>
+  client.patch<MediaDetail>(`/media/${id}`, body).then((r) => r.data)
+
+export const uploadMediaCover = (id: number, file: File) => {
+  const formData = new FormData()
+  formData.append('file', file)
+  return client
+    .post<MediaDetail>(`/media/${id}/cover`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    .then((r) => r.data)
+}
 
 export const rescrapeMedia = (
   id: number,
@@ -149,6 +180,8 @@ export const getProgress = (id: number) =>
 
 export const putProgress = (id: number, body: { position_sec: number; duration_sec?: number }) =>
   client.put<Progress>(`/media/${id}/progress`, body).then((r) => r.data)
+
+export const deleteProgress = (id: number) => client.delete(`/media/${id}/progress`)
 
 export const getSettings = () => client.get<Settings>('/settings').then((r) => r.data)
 

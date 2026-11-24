@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     admin_password: str = ""
     jwt_secret: str = "tv-dev-secret-change-me"
     jwt_expire_hours: int = 72
+    stream_sign_ttl_seconds: int = 86400
     auth_required: bool = True  # if admin_password empty, auth is effectively off
 
     @field_validator('image_site_base_url')
@@ -141,9 +142,54 @@ class Settings(BaseSettings):
         return bool(self.admin_password.strip()) and self.auth_required
 
     @property
+    def resolved_jwt_secret(self) -> str:
+        """Return explicit JWT_SECRET or persist a strong random secret in data_dir."""
+        raw = (self.jwt_secret or "").strip()
+        if raw and raw not in _PLACEHOLDER_JWT_SECRETS:
+            return raw
+        return _load_or_create_persisted_secret(self.data_dir_path)
+
+    @property
     def version(self) -> str:
         """Resolved app version: APP_VERSION env → nearest git tag → 'dev'."""
         return self.app_version.strip() or _detect_git_version() or "dev"
+
+
+_PLACEHOLDER_JWT_SECRETS = frozenset({
+    "tv-dev-secret-change-me",
+    "change-me-to-a-long-random-string",
+})
+_PERSISTED_SECRETS: dict[Path, str] = {}
+
+
+def _load_or_create_persisted_secret(data_dir: Path) -> str:
+    import os
+    import secrets
+
+    cached = _PERSISTED_SECRETS.get(data_dir)
+    if cached:
+        return cached
+    secret_file = data_dir / ".jwt_secret"
+    try:
+        if secret_file.is_file():
+            existing = secret_file.read_text(encoding="utf-8").strip()
+            if len(existing) >= 32:
+                _PERSISTED_SECRETS[data_dir] = existing
+                return existing
+        data_dir.mkdir(parents=True, exist_ok=True)
+        generated = secrets.token_urlsafe(32)
+        tmp = secret_file.with_suffix(".tmp")
+        tmp.write_text(generated, encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(secret_file)
+        _PERSISTED_SECRETS[data_dir] = generated
+        return generated
+    except OSError:
+        fallback = _PERSISTED_SECRETS.setdefault(data_dir, secrets.token_urlsafe(32))
+        return fallback
 
 
 @lru_cache
