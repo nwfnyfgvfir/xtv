@@ -39,7 +39,15 @@ export const getAuthStatus = () => client.get<AuthStatus>('/auth/status').then((
 export const login = (password: string) =>
   client.post<LoginResult>('/auth/login', { password }).then((r) => r.data)
 
-export const listLibraries = () => client.get<Library[]>('/libraries').then((r) => r.data)
+let listRequestSeq = 0
+
+function freshListPath(resource: string) {
+  // Some proxies ignore query parameters when caching GET requests.
+  return `${resource}/query/${Date.now()}-${listRequestSeq++}`
+}
+
+export const listLibraries = () =>
+  client.get<Library[]>(freshListPath('/libraries')).then((r) => r.data)
 
 export const reorderLibraries = (ids: number[]) =>
   client.put<Library[]>('/libraries/order', { ids }).then((r) => r.data)
@@ -77,8 +85,6 @@ export const rescrapePendingLibrary = (id: number) =>
 export const getScanJob = (jobId: string) =>
   client.get<ScanJob>(`/scan/jobs/${jobId}`).then((r) => r.data)
 
-let mediaListRequestSeq = 0
-
 export const listMedia = (params: {
   q?: string
   library_id?: number
@@ -93,7 +99,7 @@ export const listMedia = (params: {
   page_size?: number
 }) =>
   client
-    .get<PaginatedMedia>(`/media/query/${Date.now()}-${mediaListRequestSeq++}`, { params })
+    .get<PaginatedMedia>(freshListPath('/media'), { params })
     .then((r) => r.data)
 
 export const listContinueWatching = (params?: { library_id?: number; limit?: number }) =>

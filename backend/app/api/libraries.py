@@ -57,6 +57,16 @@ def list_libraries(
     return [_library_out(db, lib) for lib in libs]
 
 
+@router.get("/query/{cache_buster}", response_model=list[LibraryOut])
+def query_libraries_with_cache_buster(
+    cache_buster: str,
+    user: Annotated[dict, Depends(require_auth)],
+    db: Session = Depends(get_db),
+) -> list[LibraryOut]:
+    """List libraries under a request-specific URL."""
+    return list_libraries(user, db)
+
+
 @router.put("/order", response_model=list[LibraryOut])
 def order_libraries(
     body: LibraryOrder,
