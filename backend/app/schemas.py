@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class LibraryCreate(BaseModel):
@@ -219,8 +219,19 @@ class PlayInfo(BaseModel):
 
 
 class ProgressIn(BaseModel):
-    position_sec: float = 0
-    duration_sec: float | None = None
+    position_sec: float = Field(default=0, allow_inf_nan=False)
+    duration_sec: float | None = Field(default=None, allow_inf_nan=False)
+    session_id: str | None = Field(default=None, min_length=32, max_length=32)
+    sequence: int | None = Field(default=None, ge=1, le=2**53 - 1)
+    completed: bool = False
+
+    @model_validator(mode="after")
+    def validate_sequence(self) -> ProgressIn:
+        if (self.session_id is None) != (self.sequence is None):
+            raise ValueError("session_id and sequence must be provided together")
+        if self.completed and self.session_id is None:
+            raise ValueError("completed requires a playback session")
+        return self
 
 
 class ProgressOut(BaseModel):
@@ -230,6 +241,10 @@ class ProgressOut(BaseModel):
     position_sec: float
     duration_sec: float | None = None
     updated_at: datetime | None = None
+
+
+class PlaybackSessionOut(ProgressOut):
+    session_id: str
 
 
 class SettingsOut(BaseModel):
@@ -340,6 +355,7 @@ class ScanJobOut(BaseModel):
 
 class TaskOut(ScanJobOut):
     running_items: int = 0
+    prune_confirmation_count: int = 0
     kind: str
 
     media_id: int | None = None

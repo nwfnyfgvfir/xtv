@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.db import SessionLocal, get_db
 from app.deps import require_auth
@@ -14,7 +16,10 @@ from app.models import BackgroundJob, BackgroundJobItem
 from app.schemas import TaskItemOut, TaskOut
 from app.services import task_store as store
 from app.services.library_revision import revisions_snapshot
-from app.services.task_events import notify_task_event, subscribe_events
+from app.services.task_events import current_seq, notify_task_event, subscribe_events
+
+HEARTBEAT_INTERVAL = 20.0
+SNAPSHOT_MAX_AGE = 5.0
 
 
 def prevent_caching(response: Response) -> None:
@@ -36,28 +41,50 @@ def conflict(exc: store.TaskConflict) -> HTTPException:
 
 
 def _build_overview_payload(db: Session) -> dict[str, Any]:
+    jobs = db.query(BackgroundJob).options(defer(BackgroundJob.scan_manifest_json), defer(BackgroundJob.params_json))
     recent = (
-        db.query(BackgroundJob)
+        jobs
         .order_by(BackgroundJob.created_at.desc(), BackgroundJob.job_id.desc())
         .limit(50)
         .all()
     )
     active = (
-        db.query(BackgroundJob)
+        jobs
         .filter(BackgroundJob.status.in_(store.ACTIVE))
         .order_by(BackgroundJob.created_at.desc(), BackgroundJob.job_id.desc())
         .limit(200)
         .all()
     )
-    merged: dict[str, BackgroundJob] = {}
-    for job in (*active, *recent):
-        if job.job_id not in merged:
-            merged[job.job_id] = job
-    tasks = [store.task_out(db, job).model_dump(mode="json") for job in merged.values()]
+    merged = {job.job_id: job for job in (*active, *recent)}
+    tasks = [task.model_dump(mode="json") for task in store.tasks_out(db, list(merged.values()))]
     return {
         "tasks": tasks,
         "library_revisions": {str(k): v for k, v in revisions_snapshot().items()},
     }
+
+
+def _read_overview_frame() -> str:
+    with SessionLocal() as db:
+        payload = _build_overview_payload(db)
+    return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
+
+
+class TaskStreamSnapshot:
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.sequence = -1
+        self.expires = 0.0
+        self.frame = ""
+
+    async def get_frame(self) -> str:
+        async with self.lock:
+            sequence = current_seq()
+            # The task worker can run in another process without our notifier.
+            if sequence != self.sequence or time.monotonic() >= self.expires:
+                self.frame = await run_in_threadpool(_read_overview_frame)
+                self.sequence = sequence
+                self.expires = time.monotonic() + SNAPSHOT_MAX_AGE
+            return self.frame
 
 
 @router.get("", response_model=list[TaskOut])
@@ -69,7 +96,7 @@ def list_tasks(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ):
-    query = db.query(BackgroundJob)
+    query = db.query(BackgroundJob).options(defer(BackgroundJob.scan_manifest_json), defer(BackgroundJob.params_json))
     if active_only:
         query = query.filter(BackgroundJob.status.in_(store.ACTIVE))
     if library_id is not None:
@@ -82,7 +109,7 @@ def list_tasks(
         .limit(limit)
         .all()
     )
-    return [store.task_out(db, job) for job in rows]
+    return store.tasks_out(db, rows)
 
 
 @router.get("/overview")
@@ -97,26 +124,35 @@ async def stream_tasks(
     max_events: int | None = Query(None, ge=1, le=1000),
 ):
     """Server-Sent Events stream for task progress and library revision updates."""
+    snapshot = getattr(request.app.state, "task_stream_snapshot", None)
+    if snapshot is None:
+        snapshot = request.app.state.task_stream_snapshot = TaskStreamSnapshot()
 
     async def event_generator():
         sent = 0
+        last_frame = None
+        heartbeat_at = time.monotonic() + HEARTBEAT_INTERVAL
         with subscribe_events() as ev:
-            while True:
-                if await request.is_disconnected():
-                    break
+            while not await request.is_disconnected():
                 ev.clear()
-                with SessionLocal() as db:
-                    payload = _build_overview_payload(db)
-                yield f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
-                sent += 1
-                if max_events is not None and sent >= max_events:
-                    break
-                try:
-                    await asyncio.wait_for(ev.wait(), timeout=20.0)
-                    # Coalesce rapid per-item bursts to ~3 updates/sec max
-                    await asyncio.sleep(0.3)
-                except asyncio.TimeoutError:
+                frame = await snapshot.get_frame()
+                now = time.monotonic()
+                if frame != last_frame:
+                    last_frame = frame
+                    heartbeat_at = now + HEARTBEAT_INTERVAL
+                    yield frame
+                    sent += 1
+                    if max_events is not None and sent >= max_events:
+                        break
+                elif now >= heartbeat_at:
+                    heartbeat_at = now + HEARTBEAT_INTERVAL
                     yield ": keepalive\n\n"
+                try:
+                    await asyncio.wait_for(ev.wait(), timeout=max(0, heartbeat_at - time.monotonic()))
+                except asyncio.TimeoutError:
+                    continue
+                # Coalesce rapid per-item bursts to ~3 updates/sec max.
+                await asyncio.sleep(0.3)
 
     headers = {
         "Cache-Control": "no-cache, no-store, must-revalidate",
@@ -184,9 +220,10 @@ def get_items(
 
 @router.post("/{job_id}/{action}", response_model=TaskOut)
 def control_task(job_id: str, action: str, db: Session = Depends(get_db)):
-    operation = {"cancel": store.cancel, "resume": store.resume, "retry": store.retry_failed}.get(
-        action
-    )
+    operation = {
+        "cancel": store.cancel, "resume": store.resume, "retry": store.retry_failed,
+        "confirm-prune": store.confirm_scan_prune,
+    }.get(action)
     if operation is None:
         raise HTTPException(404, "unknown task action")
     try:

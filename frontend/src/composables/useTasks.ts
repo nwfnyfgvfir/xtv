@@ -1,9 +1,10 @@
-import { computed, ref } from 'vue'
+import { computed, readonly, ref } from 'vue'
 import {
   clearTaskHistory,
   deleteTaskRecord,
   getTasksOverview,
   taskAction,
+  type TaskAction,
   type TasksOverview,
 } from '@/api/tasks'
 import type { BackgroundTask } from '@/api/types'
@@ -15,6 +16,7 @@ const libraryRevisions = ref<Record<string, number>>({})
 const panelOpen = ref(false)
 const connectionError = ref('')
 const busy = ref('')
+const taskStreamConnected = ref(false)
 
 let timer: number | undefined
 let streamTimer: number | undefined
@@ -23,7 +25,6 @@ let generation = 0
 let flight: Promise<void> | null = null
 let pollController: AbortController | null = null
 let streamController: AbortController | null = null
-let sseActive = false
 
 export function isActiveTask(task: BackgroundTask) {
   return ['pending', 'running', 'cancelling'].includes(task.status)
@@ -77,7 +78,7 @@ function applyOverview(payload: TasksOverview, knownAtStart?: Set<string>) {
 
 function scheduleFallbackPoll(delay = 3000) {
   window.clearTimeout(timer)
-  if (enabled && !sseActive) {
+  if (enabled && !taskStreamConnected.value) {
     timer = window.setTimeout(() => void refreshTasks(), delay)
   }
 }
@@ -101,7 +102,7 @@ export function refreshTasks(): Promise<void> {
     } finally {
       if (version === generation) {
         flight = null
-        if (!sseActive) {
+        if (!taskStreamConnected.value) {
           scheduleFallbackPoll(
             tasks.value.some(isActiveTask) || connectionError.value ? 2000 : 12000,
           )
@@ -136,7 +137,8 @@ async function connectTaskStream() {
     if (!response.ok || !response.body) {
       throw new Error(`SSE HTTP ${response.status}`)
     }
-    sseActive = true
+    if (version !== generation || streamController !== controller) return
+    taskStreamConnected.value = true
     window.clearTimeout(timer)
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -170,7 +172,7 @@ async function connectTaskStream() {
     /* fall back to overview polling while reconnecting SSE */
   } finally {
     if (streamController === controller) {
-      sseActive = false
+      taskStreamConnected.value = false
     }
     if (enabled && version === generation) {
       scheduleFallbackPoll(2000)
@@ -188,7 +190,7 @@ export function startTaskPolling() {
 
 export function stopTaskPolling() {
   enabled = false
-  sseActive = false
+  taskStreamConnected.value = false
   generation++
   pollController?.abort()
   streamController?.abort()
@@ -201,7 +203,7 @@ export function stopTaskPolling() {
 
 export function acceptTask(task: BackgroundTask) {
   tasks.value = [task, ...tasks.value.filter((row) => row.job_id !== task.job_id)]
-  if (!sseActive) scheduleFallbackPoll(400)
+  if (!taskStreamConnected.value) scheduleFallbackPoll(400)
 }
 
 export function useTasks() {
@@ -218,17 +220,17 @@ export function useTasks() {
       tasks.value = task
         ? tasks.value.filter((row) => row.job_id !== task.job_id)
         : tasks.value.filter(isActiveTask)
-      if (!sseActive) await refreshTasks()
+      if (!taskStreamConnected.value) await refreshTasks()
     } finally {
       busy.value = ''
     }
   }
-  async function control(task: BackgroundTask, action: 'cancel' | 'resume' | 'retry') {
+  async function control(task: BackgroundTask, action: TaskAction) {
     if (busy.value) throw new Error('上一项操作尚未完成，请稍后重试')
     busy.value = task.job_id
     try {
       acceptTask(await taskAction(task.job_id, action))
-      if (!sseActive) await refreshTasks()
+      if (!taskStreamConnected.value) await refreshTasks()
     } finally {
       busy.value = ''
     }
@@ -236,6 +238,7 @@ export function useTasks() {
   return {
     tasks,
     libraryRevisions,
+    taskStreamConnected: readonly(taskStreamConnected),
     activeTasks: computed(() => tasks.value.filter(isActiveTask)),
     panelOpen,
     connectionError,

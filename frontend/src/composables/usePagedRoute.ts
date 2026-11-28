@@ -15,7 +15,7 @@ export function usePagedRoute() {
   function replaceQuery(patch: LocationQueryRaw, nextPage?: number) {
     const p = nextPage ?? page.value
     page.value = p
-    router.replace({
+    return router.replace({
       query: {
         ...route.query,
         ...patch,

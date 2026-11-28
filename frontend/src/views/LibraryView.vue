@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineOptions({ name: 'LibraryView' })
 
-import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppPagination from '@/components/AppPagination.vue'
 import ContinueWatchingBar from '@/components/ContinueWatchingBar.vue'
@@ -26,7 +26,7 @@ import type { ContinueWatchingItem, Library, MediaFacets, MediaListItem, MediaSo
 import { usePagedRoute } from '@/composables/usePagedRoute'
 import { getErrorMessage } from '@/utils/errors'
 import { loadMediaSort, MEDIA_SORT_OPTIONS, saveMediaSort } from '@/utils/mediaSort'
-import { DEFAULT_PAGE_SIZE, parsePage, queryString } from '@/utils/pageQuery'
+import { DEFAULT_PAGE_SIZE, queryString } from '@/utils/pageQuery'
 
 type MediaFilter = '' | 'in_progress' | 'unscraped' | 'chinese' | 'favorited'
 
@@ -44,7 +44,8 @@ const selectedTag = ref<string>(queryString(route.query, 'tag'))
 const selectedStudio = ref<string>(queryString(route.query, 'studio'))
 const PAGE_SIZE = DEFAULT_PAGE_SIZE
 const loading = ref(false)
-const { tasks, libraryRevisions, acceptTask, panelOpen } = useTasks()
+const loadingLibraries = ref(true)
+const { tasks, libraryRevisions, taskStreamConnected, acceptTask, panelOpen } = useTasks()
 const submittingLibraryId = ref<number | null>(null)
 const libraryTask = computed(() =>
   tasks.value.find(
@@ -66,11 +67,16 @@ const showContinueBar = computed(
     !selectedStudio.value &&
     continueItems.value.length > 0,
 )
-const SOFT_REFRESH_MS = 20000
+const FALLBACK_REFRESH_MS = 20_000
+const RECONCILE_REFRESH_MS = 120_000
 let softRefreshTimer: number | undefined
-/** Fingerprint of last known library content for soft-refresh. */
-let lastSoftFingerprint = ''
-let loadedOnce = false
+let viewActive = false
+let librariesLoaded = false
+let mediaLoaded = false
+let facetsVersion: string | undefined
+let librariesRequest: AbortController | undefined
+let mediaRequest: AbortController | undefined
+let detailsRequest: AbortController | undefined
 
 const showCreate = ref(false)
 const showTools = ref(false)
@@ -96,6 +102,20 @@ const currentLibrary = computed(
   () => libraries.value.find((l) => l.id === currentLibraryId.value) || null,
 )
 
+watch(currentLibraryId, (id) => {
+  mediaRequest?.abort()
+  detailsRequest?.abort()
+  mediaRequest = undefined
+  detailsRequest = undefined
+  mediaLoaded = false
+  loading.value = id != null
+  items.value = []
+  total.value = 0
+  continueItems.value = []
+  facets.value = { tags: [], studios: [] }
+  facetsVersion = undefined
+}, { flush: 'sync' })
+
 function currentFilterQuery() {
   return {
     library: currentLibraryId.value ? String(currentLibraryId.value) : undefined,
@@ -105,16 +125,13 @@ function currentFilterQuery() {
   }
 }
 
-function libraryFingerprint(
-  libs: Library[],
-  libId: number | null,
-  mediaTotal: number,
-  ids: number[],
-) {
-  const libPart = libs
-    .map((l) => `${l.id}:${l.media_count ?? 0}:${l.content_revision ?? 0}:${l.watch_mode || ''}:${l.watch_error || ''}`)
-    .join('|')
-  return `${libPart}#${libId ?? ''}:${mediaTotal}:${ids.join(',')}`
+function canLoad() {
+  return viewActive && route.name === 'library'
+}
+
+function libraryContentVersion() {
+  const lib = currentLibrary.value
+  return lib ? `${lib.id}:${lib.media_count ?? 0}:${lib.content_revision ?? 0}` : ''
 }
 
 function mediaListParams() {
@@ -133,137 +150,128 @@ function mediaListParams() {
   return params
 }
 
-async function loadContinueAndFacets() {
-  if (currentLibraryId.value == null) {
-    continueItems.value = []
-    facets.value = { tags: [], studios: [] }
-    return
+async function loadContinueAndFacets(forceFacets = false) {
+  if (!canLoad()) return
+  detailsRequest?.abort()
+  const libraryId = currentLibraryId.value
+  if (libraryId == null) return
+
+  const controller = new AbortController()
+  detailsRequest = controller
+  const { signal } = controller
+  const version = libraryContentVersion()
+  const isCurrent = () => !signal.aborted && canLoad() && currentLibraryId.value === libraryId
+  const pending = [
+    listContinueWatching({ library_id: libraryId, limit: 12 }, signal).then((result) => {
+      if (isCurrent()) continueItems.value = result
+    }),
+  ]
+  if (forceFacets || version !== facetsVersion) {
+    pending.push(
+      getMediaFacets({ library_id: libraryId }, signal).then((result) => {
+        if (isCurrent()) {
+          facets.value = result
+          facetsVersion = version
+        }
+      }),
+    )
   }
-  const libId = currentLibraryId.value
-  try {
-    const [cw, fc] = await Promise.all([
-      listContinueWatching({ library_id: libId, limit: 12 }),
-      getMediaFacets({ library_id: libId }),
-    ])
-    if (currentLibraryId.value === libId) {
-      continueItems.value = cw
-      facets.value = fc
-    }
-  } catch {
-    /* non-blocking auxiliary UI */
-  }
+  await Promise.allSettled(pending)
+  if (detailsRequest === controller) detailsRequest = undefined
 }
 
 async function loadLibraries() {
-  libraries.value = await listLibraries()
-  const qLib = Number(route.query.library || 0) || null
-  if (qLib && libraries.value.some((l) => l.id === qLib)) {
-    currentLibraryId.value = qLib
-  } else if (!currentLibraryId.value && libraries.value.length) {
-    currentLibraryId.value = libraries.value[0].id
-  } else if (
-    currentLibraryId.value &&
-    !libraries.value.some((l) => l.id === currentLibraryId.value)
-  ) {
-    currentLibraryId.value = libraries.value[0]?.id ?? null
+  if (!canLoad()) return
+  librariesRequest?.abort()
+  const controller = new AbortController()
+  librariesRequest = controller
+  loadingLibraries.value = !librariesLoaded
+  try {
+    const result = await listLibraries(controller.signal)
+    if (controller.signal.aborted || !canLoad()) return
+    const previousVersion = libraryContentVersion()
+    if (!result.some((lib) => lib.id === currentLibraryId.value)) {
+      currentLibraryId.value = result[0]?.id ?? null
+    }
+    libraries.value = result
+    librariesLoaded = true
+    return previousVersion !== libraryContentVersion()
+  } catch (error) {
+    if (!controller.signal.aborted) throw error
+  } finally {
+    if (librariesRequest === controller) {
+      librariesRequest = undefined
+      loadingLibraries.value = false
+    }
   }
 }
 
-async function loadMedia(opts?: { quiet?: boolean; force?: boolean }) {
-  if (currentLibraryId.value == null) {
-    items.value = []
-    total.value = 0
-    lastSoftFingerprint = libraryFingerprint(libraries.value, null, 0, [])
+async function loadMedia(quiet = false) {
+  if (!canLoad()) return
+  mediaRequest?.abort()
+  const libraryId = currentLibraryId.value
+  mediaLoaded = false
+  if (libraryId == null) {
+    mediaRequest = undefined
+    loading.value = false
     return
   }
-  const quiet = Boolean(opts?.quiet) && items.value.length > 0
-  if (!quiet) loading.value = true
+
+  const controller = new AbortController()
+  mediaRequest = controller
+  loading.value = !quiet || items.value.length === 0
   try {
-    const data = await listMedia(mediaListParams())
-    const nextIds = data.items.map((i) => i.id)
-    const prevIds = items.value.map((i) => i.id)
-    const changed =
-      data.total !== total.value ||
-      nextIds.length !== prevIds.length ||
-      nextIds.some((id, idx) => id !== prevIds[idx]) ||
-      data.items.some((it, idx) => it.favorited !== items.value[idx]?.favorited)
-    if (changed || !quiet || opts?.force) {
-      items.value = data.items
-      total.value = data.total
+    const data = await listMedia(mediaListParams(), controller.signal)
+    if (controller.signal.aborted || !canLoad() || currentLibraryId.value !== libraryId) return
+    items.value = data.items
+    total.value = data.total
+    mediaLoaded = true
+  } catch (error) {
+    if (!controller.signal.aborted && canLoad() && !quiet) {
+      ElMessage.error(getErrorMessage(error, '加载媒体失败'))
     }
-    lastSoftFingerprint = libraryFingerprint(
-      libraries.value,
-      currentLibraryId.value,
-      data.total,
-      nextIds,
-    )
-  } catch (e: unknown) {
-    if (!quiet) ElMessage.error(getErrorMessage(e, '加载媒体失败'))
   } finally {
-    if (!quiet) loading.value = false
+    if (mediaRequest === controller) {
+      mediaRequest = undefined
+      loading.value = false
+    }
   }
 }
 
-async function softRefreshTick() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-  if (scanningId.value) return
+async function refreshLibrary({ force = false, reportError = false } = {}) {
+  if (!canLoad()) return
   try {
-    const prevCur = currentLibraryId.value
-    const prevSig = libraries.value
-      .map((l) => `${l.id}:${l.media_count ?? 0}:${l.content_revision ?? 0}`)
-      .join('|')
-    await loadLibraries()
-    const nextSig = libraries.value
-      .map((l) => `${l.id}:${l.media_count ?? 0}:${l.content_revision ?? 0}`)
-      .join('|')
-    const curChanged =
-      prevCur !== currentLibraryId.value || prevSig !== nextSig || !lastSoftFingerprint
-    if (curChanged) {
-      await loadMedia({ quiet: true, force: true })
+    const contentChanged = await loadLibraries()
+    if (contentChanged === undefined) return
+    if (force || contentChanged || (!mediaLoaded && !mediaRequest)) {
+      void loadMedia(!reportError)
     }
-    void loadContinueAndFacets()
-  } catch {
-    /* ignore soft-refresh errors */
+    void loadContinueAndFacets(force)
+  } catch (error) {
+    if (!mediaRequest) loading.value = false
+    if (reportError && canLoad()) {
+      ElMessage.error(getErrorMessage(error, '加载失败，请确认后端已启动并已登录'))
+    }
   }
 }
 
 function onVisibilityChange() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-    void softRefreshTick()
-  }
+  if (document.visibilityState === 'visible') void refreshLibrary({ force: true })
 }
 
 function startSoftRefresh() {
-  stopSoftRefresh()
+  window.clearInterval(softRefreshTimer)
+  const reconcile = taskStreamConnected.value
+  const interval = reconcile ? RECONCILE_REFRESH_MS : FALLBACK_REFRESH_MS
   softRefreshTimer = window.setInterval(() => {
-    void softRefreshTick()
-  }, SOFT_REFRESH_MS)
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', onVisibilityChange)
-  }
-}
-
-function stopSoftRefresh() {
-  if (softRefreshTimer != null) {
-    window.clearInterval(softRefreshTimer)
-    softRefreshTimer = undefined
-  }
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('visibilitychange', onVisibilityChange)
-  }
-}
-
-async function load() {
-  try {
-    await loadLibraries()
-    await Promise.all([loadMedia({ force: true }), loadContinueAndFacets()])
-    loadedOnce = true
-  } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '加载失败，请确认后端已启动并已登录'))
-  }
+    if (document.visibilityState === 'visible' && !scanningId.value) {
+      void refreshLibrary({ force: reconcile })
+    }
+  }, interval)
 }
 
 function selectLibrary(id: number) {
+  const changed = id !== currentLibraryId.value
   currentLibraryId.value = id
   selectedTag.value = ''
   selectedStudio.value = ''
@@ -271,11 +279,13 @@ function selectLibrary(id: number) {
     {
       library: String(id),
       filter: filter.value || undefined,
+      tag: undefined,
+      studio: undefined,
     },
     1,
   )
-  void loadMedia({ force: true })
-  void loadContinueAndFacets()
+  void loadMedia()
+  if (changed) void loadContinueAndFacets()
 }
 
 function onSortChange(v: MediaSort) {
@@ -306,7 +316,8 @@ function onStudioChange(next: string | undefined) {
 
 function onContinueDismissed(mediaId: number) {
   continueItems.value = continueItems.value.filter((it) => it.id !== mediaId)
-  if (filter.value === 'in_progress') void loadMedia({ quiet: true, force: true })
+  if (detailsRequest) void loadContinueAndFacets()
+  if (filter.value === 'in_progress') void loadMedia(true)
 }
 
 function onPageChange(p: number) {
@@ -335,7 +346,7 @@ async function onCreate() {
     showCreate.value = false
     ElMessage.success('媒体库已创建')
     await loadLibraries()
-    selectLibrary(lib.id)
+    if (canLoad()) selectLibrary(lib.id)
   } catch (e: unknown) {
     ElMessage.error(getErrorMessage(e, '创建失败'))
   }
@@ -369,20 +380,6 @@ async function onRescrapePending(lib: Library) {
   }
 }
 
-watch(
-  () =>
-    tasks.value
-      .filter((task) => task.library_id === currentLibraryId.value && !isActiveTask(task))
-      .map((task) => `${task.job_id}:${task.status}:${task.processed}`)
-      .join('|'),
-  () => {
-    if (loadedOnce) {
-      void loadLibraries()
-      void loadMedia({ force: true })
-    }
-  },
-)
-
 async function onDelete(lib: Library) {
   try {
     await ElMessageBox.confirm(
@@ -402,7 +399,7 @@ async function onDelete(lib: Library) {
     await deleteLibrary(lib.id)
     ElMessage.success('已删除')
     if (currentLibraryId.value === lib.id) currentLibraryId.value = null
-    await load()
+    await refreshLibrary({ force: true, reportError: true })
   } catch (e: unknown) {
     ElMessage.error(getErrorMessage(e, '删除失败'))
   }
@@ -417,69 +414,84 @@ function onMoreCommand(cmd: string) {
   if (cmd === 'tools') showTools.value = true
 }
 
-watch(
-  () => (currentLibraryId.value ? libraryRevisions.value[String(currentLibraryId.value)] : undefined),
-  (nextRev, prevRev) => {
-    if (loadedOnce && nextRev !== undefined && nextRev !== prevRev) {
-      void loadLibraries()
-      void loadMedia({ quiet: true, force: true })
-      void loadContinueAndFacets()
-    }
-  },
-)
+function finishedTasksSignature(entries: typeof tasks.value, libraryId: number) {
+  return entries
+    .filter((task) => task.library_id === libraryId && !isActiveTask(task))
+    .map((task) => `${task.job_id}:${task.status}:${task.processed}`)
+    .join('|')
+}
 
-watch(
-  () => route.query.library,
-  (v) => {
-    const id = Number(v || 0) || null
-    if (id && id !== currentLibraryId.value) {
-      currentLibraryId.value = id
-      void loadMedia({ force: true })
-      void loadContinueAndFacets()
-    }
-  },
-)
+watch([tasks, libraryRevisions], ([nextTasks, nextRevisions], [prevTasks, prevRevisions]) => {
+  const id = currentLibraryId.value
+  if (!canLoad() || !librariesLoaded || id == null || document.visibilityState === 'hidden') return
+  if (
+    nextRevisions[String(id)] !== prevRevisions[String(id)] ||
+    finishedTasksSignature(nextTasks, id) !== finishedTasksSignature(prevTasks, id)
+  ) {
+    void refreshLibrary({ force: true })
+  }
+})
 
-watch(
-  () => route.query.page,
-  () => {
-    if (syncPageFromRoute()) void loadMedia()
-  },
-)
+function syncSelectionFromRoute() {
+  const id = Number(queryString(route.query, 'library')) || null
+  if (id != null) currentLibraryId.value = id
+  const nextFilter = parseFilter(queryString(route.query, 'filter'))
+  const nextTag = queryString(route.query, 'tag')
+  const nextStudio = queryString(route.query, 'studio')
+  const pageChanged = syncPageFromRoute()
+  const filtersChanged =
+    nextFilter !== filter.value || nextTag !== selectedTag.value || nextStudio !== selectedStudio.value
+  filter.value = nextFilter
+  selectedTag.value = nextTag
+  selectedStudio.value = nextStudio
+  return pageChanged || filtersChanged
+}
 
-watch(
-  () => [route.query.filter, route.query.tag, route.query.studio] as const,
-  ([rawFilter, rawTag, rawStudio]) => {
-    const nextFilter = parseFilter(typeof rawFilter === 'string' ? rawFilter : '')
-    const nextTag = typeof rawTag === 'string' ? rawTag : ''
-    const nextStudio = typeof rawStudio === 'string' ? rawStudio : ''
-    if (
-      nextFilter !== filter.value ||
-      nextTag !== selectedTag.value ||
-      nextStudio !== selectedStudio.value
-    ) {
-      filter.value = nextFilter
-      selectedTag.value = nextTag
-      selectedStudio.value = nextStudio
-      void loadMedia()
-    }
-  },
-)
+watch(() => route.query, () => {
+  if (!canLoad()) return
+  const previousId = currentLibraryId.value
+  const queryChanged = syncSelectionFromRoute()
+  const libraryChanged = previousId !== currentLibraryId.value
+  if (libraryChanged && !currentLibrary.value) {
+    void refreshLibrary({ force: true, reportError: true })
+    return
+  }
+  if (queryChanged || libraryChanged) void loadMedia()
+  if (libraryChanged) void loadContinueAndFacets()
+})
 
-onMounted(() => {
-  page.value = parsePage(route.query)
-  filter.value = parseFilter(queryString(route.query, 'filter'))
-  selectedTag.value = queryString(route.query, 'tag')
-  selectedStudio.value = queryString(route.query, 'studio')
-  void load()
+watch(taskStreamConnected, () => {
+  if (canLoad()) startSoftRefresh()
+})
+
+function onLibraryOrderSaved(result: Library[]) {
+  librariesRequest?.abort()
+  libraries.value = result
+}
+
+function activate() {
+  if (viewActive) return
+  viewActive = true
+  syncSelectionFromRoute()
+  document.addEventListener('visibilitychange', onVisibilityChange)
   startSoftRefresh()
-})
+  void refreshLibrary({ force: true, reportError: !librariesLoaded })
+}
 
-onActivated(() => {
-  if (loadedOnce) void softRefreshTick()
-})
+function deactivate() {
+  if (!viewActive) return
+  viewActive = false
+  window.clearInterval(softRefreshTimer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  librariesRequest?.abort()
+  mediaRequest?.abort()
+  detailsRequest?.abort()
+}
 
-onBeforeUnmount(stopSoftRefresh)
+onMounted(activate)
+onActivated(activate)
+onDeactivated(deactivate)
+onBeforeUnmount(deactivate)
 </script>
 
 <template>
@@ -673,11 +685,11 @@ onBeforeUnmount(stopSoftRefresh)
       </div>
     </div>
 
-    <LibraryToolsDialog v-model="showTools" :library="currentLibrary" @saved="loadLibraries" />
+    <LibraryToolsDialog v-model="showTools" :library="currentLibrary" @saved="refreshLibrary()" />
     <el-dialog v-model="showLibraryOrder" title="媒体库排序" width="min(560px, 94vw)">
-      <LibraryOrderList v-if="showLibraryOrder" @saved="libraries = $event" />
+      <LibraryOrderList v-if="showLibraryOrder" @saved="onLibraryOrderSaved" />
     </el-dialog>
-    <SkeletonGrid v-if="loading && !items.length" />
+    <SkeletonGrid v-if="(loadingLibraries || loading) && !items.length" />
     <MediaGrid
       v-else
       :items="items"

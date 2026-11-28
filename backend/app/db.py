@@ -4,7 +4,7 @@ import logging
 import re
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy import Integer, Select, column, create_engine, event, inspect, select, table, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -178,20 +178,20 @@ def build_fts_match_query(raw: str) -> str | None:
     return " AND ".join(parts) if parts else None
 
 
-def fts_matching_media_ids(db: Session, raw_query: str) -> list[int] | None:
-    """Return matching media IDs via FTS5 when enabled and query yields hits, else None."""
+def fts_media_id_query(db: Session, raw_query: str) -> Select[tuple[int]] | None:
+    """Keep FTS matches in SQLite and preserve the substring fallback for zero hits."""
     if not FTS5_ENABLED or db.get_bind().dialect.name != "sqlite":
         return None
     match_expr = build_fts_match_query(raw_query)
     if not match_expr:
         return None
+    media_fts = table("media_fts", column("rowid", Integer))
+    matches = select(media_fts.c.rowid).where(
+        text("media_fts MATCH :fts_query").bindparams(fts_query=match_expr)
+    )
     try:
-        rows = db.execute(
-            text("SELECT rowid FROM media_fts WHERE media_fts MATCH :q"),
-            {"q": match_expr},
-        ).fetchall()
-        if rows:
-            return [int(r[0]) for r in rows]
+        if db.execute(matches.limit(1)).first() is not None:
+            return matches
     except Exception:  # noqa: BLE001
         return None
     return None
@@ -231,6 +231,7 @@ def init_db() -> None:
         _ensure_column("media_items", column, ddl, default)
     _ensure_column("background_jobs", "waiting", "INTEGER", "0")
     _ensure_column("background_jobs", "scan_manifest_json", "TEXT", "'{}'")
+    _ensure_column("background_jobs", "prune_confirmation_count", "INTEGER NOT NULL", "0")
     if old_scan_policy:
         # Legacy auto_scan_enabled was unused: preserve the previously monitored libraries.
         with engine.begin() as conn:

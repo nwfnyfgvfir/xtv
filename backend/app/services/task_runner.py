@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
@@ -110,10 +112,16 @@ def _manifest(factory, job_id: str, stop: threading.Event | None) -> None:
         db.commit()
         if job.kind == "scan":
             root = resolve_library_path(lib)
-            if not root.is_dir():
+            try:
+                root_stat = root.stat()
+            except OSError as exc:
+                raise ValueError(f"媒体库目录不可访问：{root}") from exc
+            if not stat.S_ISDIR(root_stat.st_mode):
                 raise ValueError(f"媒体库目录不可访问：{root}")
-            raw_paths = json.loads(job.params_json)["inputs"].get("paths")
-            settings = get_settings().model_copy(update=json.loads(job.params_json)["settings"])
+            root_identity = {"root_dev": root_stat.st_dev, "root_ino": root_stat.st_ino}
+            params = json.loads(job.params_json)
+            raw_paths = params["inputs"].get("paths")
+            settings = get_settings().model_copy(update=params["settings"])
             paths = None
             if raw_paths is not None:
                 paths = []
@@ -126,7 +134,7 @@ def _manifest(factory, job_id: str, stop: threading.Event | None) -> None:
                 # Filtering all event paths must never turn an empty batch into
                 # an unintended full-library scan.
                 if not paths:
-                    job.scan_manifest_json = json.dumps({'missing': [], 'root_dev': root.stat().st_dev})
+                    job.scan_manifest_json = json.dumps({"missing": [], **root_identity})
                     job.manifest_ready = True
                     db.commit()
                     return
@@ -162,7 +170,7 @@ def _manifest(factory, job_id: str, stop: threading.Event | None) -> None:
                 seen.add(absolute)
                 job.scanned += 1
                 try:
-                    stat = path.stat()
+                    file_stat = path.stat()
                 except FileNotFoundError:
                     continue
                 except OSError:
@@ -170,7 +178,12 @@ def _manifest(factory, job_id: str, stop: threading.Event | None) -> None:
                     continue
                 media = known.get(absolute)
                 inferred_subtitle = subtitle_flag(path.name)
-                same = media and media.file_size == stat.st_size and media.file_mtime_ns == str(stat.st_mtime_ns) and media.recognition_version == SOURCE_NAME_VERSION and (not inferred_subtitle or media.subtitle_flag == inferred_subtitle)
+                same = (
+                    media and media.file_size == file_stat.st_size
+                    and media.file_mtime_ns == str(file_stat.st_mtime_ns)
+                    and media.recognition_version == SOURCE_NAME_VERSION
+                    and (not inferred_subtitle or media.subtitle_flag == inferred_subtitle)
+                )
                 if not same:
                     store.add_item(db, job, "index", "index:" + absolute, path.name, path=absolute)
                 elif settings.auto_scrape and not media.scraped_at:
@@ -184,7 +197,7 @@ def _manifest(factory, job_id: str, stop: threading.Event | None) -> None:
                     continue
                 if absolute not in seen or path.suffix.lower().lstrip(".") not in settings.extension_set:
                     missing.append({"id": media.id, "path": absolute})
-            job.scan_manifest_json = json.dumps({"missing": missing, "root_dev": root.stat().st_dev})
+            job.scan_manifest_json = json.dumps({"missing": missing, **root_identity})
         elif job.kind == "rescrape_pending":
             rows = db.query(MediaItem.id, MediaItem.filename).filter(
                 MediaItem.library_id == lib.id, MediaItem.scraped_at.is_(None),
@@ -243,36 +256,71 @@ def _followup(db, job: BackgroundJob, checkpoint=None) -> None:
 def _prune(db, job, item, factory, stop) -> None:
     check_stop = StopCheck(factory, job.job_id, stop)
     lib = db.get(Library, job.library_id)
-    if lib is None or not resolve_library_path(lib).is_dir():
+    if lib is None:
+        raise ValueError("媒体库目录不可访问，已保留索引")
+    root = resolve_library_path(lib)
+    try:
+        root_stat = root.stat()
+    except OSError as exc:
+        raise ValueError("媒体库目录不可访问，已保留索引") from exc
+    if not stat.S_ISDIR(root_stat.st_mode):
         raise ValueError("媒体库目录不可访问，已保留索引")
     failed_index = db.query(BackgroundJobItem.id).filter_by(job_id=job.job_id, phase="index", status="failed").first()
     if failed_index:
         store.finish_item(db, job, item, "skipped", error="索引存在失败条目，已跳过清理以保留媒体记录")
         return
     manifest = json.loads(job.scan_manifest_json or "{}")
-    if manifest.get("root_dev") is not None and resolve_library_path(lib).stat().st_dev != manifest["root_dev"]:
-        raise ValueError("媒体库挂载设备已改变，保留索引")
-    removed = 0
-    for idx, entry in enumerate(manifest.get("missing", [])):
+    root_identity = root_stat.st_dev, root_stat.st_ino
+    if (manifest.get("root_dev", root_stat.st_dev), manifest.get("root_ino", root_stat.st_ino)) != root_identity:
+        raise ValueError("媒体库挂载目录已改变，已保留索引")
+
+    extensions = get_settings().extension_set
+    candidates = []
+    for entry in manifest.get("missing", []):
         check_stop()
         media = db.get(MediaItem, entry["id"])
         if media is None or media.library_id != lib.id or media.path != entry["path"]:
             continue
         media_path = Path(media.path)
-        if media_path.suffix.casefold() == ".ts" or scan_scope_reason(media_path, resolve_library_path(lib)):
+        if media_path.suffix.casefold() == ".ts" or scan_scope_reason(media_path, root):
             continue
         try:
-            missing = not media_path.exists()
+            media_path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            missing = True
         except OSError:
             continue
-        if missing or media_path.suffix.lower().lstrip(".") not in get_settings().extension_set:
+        else:
+            missing = False
+        if missing or media_path.suffix.lower().lstrip(".") not in extensions:
+            candidates.append(media)
+    if candidates:
+        params = json.loads(job.params_json)
+        inputs = params["inputs"]
+        confirmed = inputs.get("prune_confirmation")
+        empty_full_scan = inputs.get("paths") is None and job.scanned == 0 and not params.get("retry_only")
+        indexed_count = db.query(MediaItem.id).filter_by(library_id=lib.id).count()
+        if confirmed or empty_full_scan or len(candidates) == indexed_count:
+            rows = sorted((media.id, media.path, str(media.created_at)) for media in candidates)
+            fingerprint = hashlib.sha256(json.dumps([str(root), root_identity, rows]).encode()).hexdigest()
+            if fingerprint != confirmed:
+                manifest["prune_confirmation"] = fingerprint
+                job.scan_manifest_json = json.dumps(manifest)
+                job.prune_confirmation_count = len(candidates)
+                store.finish_item(db, job, item, "skipped", error="已保留索引，请检查媒体库挂载并确认清理")
+                return
+
+        current_root = resolve_library_path(lib)
+        current_stat = current_root.stat()
+        if current_root != root or (current_stat.st_dev, current_stat.st_ino) != root_identity:
+            raise ValueError("媒体库挂载目录已改变，已保留索引")
+        for media in candidates:
+            check_stop()
             db.delete(media)
-            removed += 1
-    if removed:
         db.flush()
         delete_orphan_actors(db)
-    store.finish_item(db, job, item, "succeeded", {"removed": removed})
-    if removed:
+    store.finish_item(db, job, item, "succeeded", {"removed": len(candidates)})
+    if candidates:
         bump_revision(job.library_id)
 
 

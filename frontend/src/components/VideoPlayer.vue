@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Artplayer from 'artplayer'
-import { deleteProgress, getProgress, putProgress } from '@/api/media'
-import type { SubtitleTrack } from '@/api/types'
+import { putProgress, startPlaybackSession } from '@/api/media'
+import type { PlaybackSession, ProgressUpdate, SubtitleTrack } from '@/api/types'
 import { useAuth } from '@/composables/useAuth'
 
 const { authHeader } = useAuth()
@@ -135,68 +135,80 @@ function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n))
 }
 
-let lastSavedPos = -1
-let lastSavedDur = -1
-let completedCleared = false
+type ProgressPosition = Pick<ProgressUpdate, 'position_sec' | 'duration_sec' | 'completed'>
+type PlayerProgress = {
+  mediaId: number
+  sessionId?: string
+  opening?: Promise<PlaybackSession>
+  sequence: number
+  last?: ProgressPosition
+  saving?: 'normal' | 'keepalive'
+}
+
+let progress: PlayerProgress | undefined
 
 function isNearCompletion(pos: number, dur: number): boolean {
   return Number.isFinite(dur) && dur > 60 && (pos / dur >= 0.97 || dur - pos <= 10)
 }
 
-async function restore() {
-  if (!player) return
+function openPlaybackSession(state: PlayerProgress) {
+  state.opening ??= startPlaybackSession(state.mediaId)
+    .then((session) => {
+      state.sessionId = session.session_id
+      return session
+    })
+    .catch((error) => {
+      state.opening = undefined
+      throw error
+    })
+  return state.opening
+}
+
+async function restore(art: Artplayer, state: PlayerProgress) {
   try {
-    const p = await getProgress(props.mediaId)
-    if (p.position_sec > 5) {
-      player.currentTime = p.position_sec
-      lastSavedPos = p.position_sec
-      lastSavedDur = p.duration_sec ?? -1
+    const session = await openPlaybackSession(state)
+    if (player !== art || state.sequence || art.currentTime >= 1 || session.position_sec <= 5) return
+    art.currentTime = session.position_sec
+    state.last = {
+      position_sec: session.position_sec,
+      duration_sec: session.duration_sec ?? undefined,
+      completed: false,
     }
   } catch {
-    /* ignore */
+    // The next save can retry while playback continues.
   }
 }
 
-function clearCompletedProgress(keepalive = false) {
-  if (completedCleared) return
-  completedCleared = true
-  lastSavedPos = 0
-  if (keepalive && typeof fetch !== 'undefined') {
-    void fetch(`/api/media/${props.mediaId}/progress`, {
-      method: 'DELETE',
-      keepalive: true,
-      headers: { ...authHeader() },
-    }).catch(() => undefined)
-    return
-  }
-  void deleteProgress(props.mediaId).catch(() => undefined)
-}
-
-function save(opts?: { keepalive?: boolean }) {
-  if (!player) return
+function save(opts?: { keepalive?: boolean; completed?: boolean }) {
+  const state = progress
+  if (!state || !player) return
+  const keepalive = opts?.keepalive && typeof fetch !== 'undefined'
   const t = player.currentTime
   const d = player.duration
-  if (!Number.isFinite(t) || t <= 0) return
-  if (isNearCompletion(t, d)) {
-    clearCompletedProgress(Boolean(opts?.keepalive))
-    return
+  const completed = Boolean(opts?.completed || player.template.$video.ended || isNearCompletion(t, d))
+  if (!completed && (!Number.isFinite(t) || t < 0 || (t === 0 && !state.last?.position_sec))) return
+  const position: ProgressPosition = {
+    position_sec: completed ? 0 : t,
+    duration_sec: completed || !Number.isFinite(d) || d <= 0 ? undefined : d,
+    completed,
   }
-  completedCleared = false
-  const validDur = Number.isFinite(d) && d > 0 ? d : undefined
-  if (
-    Math.abs(t - lastSavedPos) < 1 &&
-    (validDur === undefined || Math.abs(validDur - lastSavedDur) < 1)
-  ) {
-    return
-  }
-  lastSavedPos = t
-  if (validDur !== undefined) lastSavedDur = validDur
-  const payload = {
-    position_sec: t,
-    duration_sec: validDur,
-  }
-  if (opts?.keepalive && typeof fetch !== 'undefined') {
-    void fetch(`/api/media/${props.mediaId}/progress`, {
+  const last = state.last
+  const unchanged = last && last.completed === completed &&
+    Math.abs(position.position_sec - last.position_sec) < 1 &&
+    (position.duration_sec === undefined || Math.abs(position.duration_sec - (last.duration_sec ?? -1)) < 1)
+  if (unchanged && !(keepalive && state.saving === 'normal')) return
+
+  const sequence = ++state.sequence
+  state.last = position
+  state.saving = keepalive ? 'keepalive' : 'normal'
+  const send = async (sessionId: string) => {
+    if (sequence !== state.sequence) return
+    const payload = { ...position, session_id: sessionId, sequence }
+    if (!keepalive) {
+      await putProgress(state.mediaId, payload)
+      return
+    }
+    const response = await fetch(`/api/media/${state.mediaId}/progress`, {
       method: 'PUT',
       keepalive: true,
       headers: {
@@ -204,10 +216,17 @@ function save(opts?: { keepalive?: boolean }) {
         ...authHeader(),
       },
       body: JSON.stringify(payload),
-    }).catch(() => undefined)
-    return
+    })
+    if (!response.ok) throw new Error(`保存播放进度失败（${response.status}）`)
   }
-  void putProgress(props.mediaId, payload).catch(() => undefined)
+  const request = state.sessionId
+    ? send(state.sessionId)
+    : openPlaybackSession(state).then((session) => send(session.session_id))
+  void request.catch(() => {
+    if (sequence === state.sequence) state.last = undefined
+  }).finally(() => {
+    if (sequence === state.sequence) state.saving = undefined
+  })
 }
 
 function onPageHide() {
@@ -427,7 +446,8 @@ function destroy() {
     window.clearInterval(timer)
     timer = undefined
   }
-  save()
+  save({ keepalive: true })
+  progress = undefined
   if (player) {
     player.destroy()
     player = null
@@ -495,7 +515,7 @@ function create() {
     url: props.src,
     // Matches --gold-500 / --accent (oklch(79.5% 0.13 82)).
     theme: '#e6b34f',
-    autoplay: Boolean(props.autoplay),
+    autoplay: false,
     autoSize: false,
     autoMini: false,
     screenshot: false,
@@ -687,18 +707,17 @@ function create() {
     }
   })
 
-  lastSavedPos = -1
-  lastSavedDur = -1
-  completedCleared = false
-
-  player.on('ready', () => {
-    void restore()
-    if (props.autoplay) {
-      void player?.play().catch(() => undefined)
+  const art = player
+  const state: PlayerProgress = { mediaId: props.mediaId, sequence: 0 }
+  progress = state
+  art.on('ready', async () => {
+    await restore(art, state)
+    if (player === art && props.autoplay && art.template.$video.paused) {
+      void art.play().catch(() => undefined)
     }
   })
-  player.on('pause', () => save())
-  player.on('video:ended', () => clearCompletedProgress())
+  art.on('video:pause', () => save())
+  art.on('video:ended', () => save({ completed: true }))
 
   timer = window.setInterval(() => {
     if (player?.playing) save()
@@ -720,6 +739,7 @@ onBeforeUnmount(() => {
 watch(
   () =>
     [
+      props.mediaId,
       props.src,
       (props.subtitles || []).map((t) => `${t.url}|${t.type}|${t.default ? 1 : 0}`).join(';'),
     ] as const,

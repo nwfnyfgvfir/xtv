@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.tasks import conflict
-from app.db import fts_matching_media_ids, get_db
+from app.db import fts_media_id_query, get_db
 from app.deps import require_auth
 from app.models import (
     Actor,
@@ -158,7 +158,7 @@ def get_media_facets(
     studio_q = db.query(func.trim(MediaItem.studio).label("s"), func.count(MediaItem.id).label("cnt")).filter(
         MediaItem.studio.isnot(None), func.trim(MediaItem.studio) != ""
     )
-    tag_q = db.query(MediaItem.tags_json).filter(
+    tag_q = db.query(MediaItem.tags_json, func.count()).filter(
         MediaItem.tags_json.isnot(None), MediaItem.tags_json != "", MediaItem.tags_json != "[]"
     )
     if library_id is not None:
@@ -174,14 +174,14 @@ def get_media_facets(
     studios = [str(s) for s, _ in studio_rows if s]
 
     tag_counter: Counter[str] = Counter()
-    for (raw_json,) in tag_q.yield_per(500):
+    for raw_json, count in tag_q.group_by(MediaItem.tags_json).yield_per(500):
         try:
             parsed = json.loads(raw_json)
             if isinstance(parsed, list):
                 for t in parsed:
                     val = str(t).strip()
                     if val:
-                        tag_counter[val] += 1
+                        tag_counter[val] += count
         except (ValueError, TypeError):
             continue
     tags = [name for name, _ in sorted(tag_counter.items(), key=lambda kv: (-kv[1], kv[0]))[:120]]
@@ -241,7 +241,7 @@ def _list_media_page(
         query = query.filter(MediaItem.library_id == library_id)
     if q and q.strip():
         clean_q = q.strip()
-        fts_ids = fts_matching_media_ids(db, clean_q)
+        fts_ids = fts_media_id_query(db, clean_q)
         if fts_ids is not None:
             query = query.filter(MediaItem.id.in_(fts_ids))
         else:

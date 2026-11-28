@@ -6,17 +6,20 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
+from uuid import uuid4
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import delete, literal, select, update
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
 from app.deps import optional_auth, require_auth
-from app.models import MediaItem, PlaybackProgress
-from app.schemas import PlayInfo, ProgressIn, ProgressOut, SubtitleTrack
+from app.models import MediaItem, PlaybackProgress, PlaybackSession
+from app.schemas import PlayInfo, PlaybackSessionOut, ProgressIn, ProgressOut, SubtitleTrack
 from app.services.auth import (
     append_stream_signature,
     verify_image_signature,
@@ -243,24 +246,43 @@ async def stream_subtitle(
     )
 
 
+def _require_progress_media(db: Session, media_id: int) -> None:
+    if db.scalar(select(MediaItem.id).where(MediaItem.id == media_id)) is None:
+        raise HTTPException(404, "media not found")
+
+
+def _read_progress(db: Session, media_id: int) -> ProgressOut:
+    progress = db.scalar(select(PlaybackProgress).where(PlaybackProgress.media_id == media_id))
+    return ProgressOut.model_validate(progress) if progress else ProgressOut(media_id=media_id, position_sec=0)
+
+
 @router.get("/media/{media_id}/progress", response_model=ProgressOut)
 def get_progress(
     media_id: int,
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> ProgressOut:
-    item = db.get(MediaItem, media_id)
-    if not item:
+    _require_progress_media(db, media_id)
+    return _read_progress(db, media_id)
+
+
+@router.post("/media/{media_id}/progress/session", response_model=PlaybackSessionOut)
+def start_progress_session(
+    media_id: int,
+    _: Annotated[dict, Depends(require_auth)],
+    db: Session = Depends(get_db),
+) -> PlaybackSessionOut:
+    session_id = uuid4().hex
+    values = {"session_id": session_id, "last_sequence": 0}
+    statement = insert(PlaybackSession).from_select(
+        ["media_id", *values],
+        select(MediaItem.id, literal(session_id), literal(0)).where(MediaItem.id == media_id),
+    ).on_conflict_do_update(index_elements=[PlaybackSession.media_id], set_=values)
+    if not db.execute(statement).rowcount:
         raise HTTPException(404, "media not found")
-    prog = db.query(PlaybackProgress).filter(PlaybackProgress.media_id == media_id).one_or_none()
-    if not prog:
-        return ProgressOut(media_id=media_id, position_sec=0, duration_sec=None, updated_at=None)
-    return ProgressOut(
-        media_id=media_id,
-        position_sec=prog.position_sec,
-        duration_sec=prog.duration_sec,
-        updated_at=prog.updated_at,
-    )
+    progress = _read_progress(db, media_id)
+    db.commit()
+    return PlaybackSessionOut(**progress.model_dump(), session_id=session_id)
 
 
 @router.put("/media/{media_id}/progress", response_model=ProgressOut)
@@ -270,24 +292,37 @@ def put_progress(
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> ProgressOut:
-    item = db.get(MediaItem, media_id)
-    if not item:
-        raise HTTPException(404, "media not found")
-    prog = db.query(PlaybackProgress).filter(PlaybackProgress.media_id == media_id).one_or_none()
-    if not prog:
-        prog = PlaybackProgress(media_id=media_id)
-    prog.position_sec = max(0.0, body.position_sec)
-    prog.duration_sec = body.duration_sec
-    prog.updated_at = datetime.now(timezone.utc)
-    db.add(prog)
+    if body.session_id is not None and body.sequence is not None:
+        accepted = db.execute(
+            update(PlaybackSession).where(
+                PlaybackSession.media_id == media_id,
+                PlaybackSession.session_id == body.session_id,
+                PlaybackSession.last_sequence < body.sequence,
+            ).values(last_sequence=body.sequence)
+        ).rowcount
+        if not accepted:
+            _require_progress_media(db, media_id)
+            progress = _read_progress(db, media_id)
+            db.commit()
+            return progress
+    if body.completed:
+        # Retain the last sequence so a delayed save cannot undo completion.
+        db.execute(delete(PlaybackProgress).where(PlaybackProgress.media_id == media_id))
+    else:
+        values = {
+            "position_sec": max(0.0, body.position_sec),
+            "duration_sec": body.duration_sec,
+            "updated_at": datetime.now(timezone.utc),
+        }
+        statement = insert(PlaybackProgress).from_select(
+            ["media_id", *values],
+            select(MediaItem.id, *(literal(value) for value in values.values())).where(MediaItem.id == media_id),
+        ).on_conflict_do_update(index_elements=[PlaybackProgress.media_id], set_=values)
+        if not db.execute(statement).rowcount:
+            raise HTTPException(404, "media not found")
+    progress = _read_progress(db, media_id)
     db.commit()
-    db.refresh(prog)
-    return ProgressOut(
-        media_id=media_id,
-        position_sec=prog.position_sec,
-        duration_sec=prog.duration_sec,
-        updated_at=prog.updated_at,
-    )
+    return progress
 
 
 @router.delete("/media/{media_id}/progress", status_code=204)
@@ -296,11 +331,10 @@ def delete_progress(
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> None:
-    """Clear playback progress (e.g. dismiss from Continue Watching or finished playback)."""
-    prog = db.query(PlaybackProgress).filter(PlaybackProgress.media_id == media_id).one_or_none()
-    if prog:
-        db.delete(prog)
-        db.commit()
+    """Clear playback progress from Continue Watching and invalidate the current session."""
+    db.execute(delete(PlaybackSession).where(PlaybackSession.media_id == media_id))
+    db.execute(delete(PlaybackProgress).where(PlaybackProgress.media_id == media_id))
+    db.commit()
 
 
 @router.get("/images/backups")

@@ -17,8 +17,10 @@ import type {
   PaginatedActors,
   PaginatedDuplicateGroups,
   PaginatedMedia,
+  PlaybackSession,
   PlayInfo,
   Progress,
+  ProgressUpdate,
   ScanJob,
   ScrapeSource,
   ScraperTestResult,
@@ -46,8 +48,8 @@ function freshListPath(resource: string) {
   return `${resource}/query/${Date.now()}-${listRequestSeq++}`
 }
 
-export const listLibraries = () =>
-  client.get<Library[]>(freshListPath('/libraries')).then((r) => r.data)
+export const listLibraries = (signal?: AbortSignal) =>
+  client.get<Library[]>(freshListPath('/libraries'), { signal }).then((r) => r.data)
 
 export const reorderLibraries = (ids: number[]) =>
   client.put<Library[]>('/libraries/order', { ids }).then((r) => r.data)
@@ -85,28 +87,33 @@ export const rescrapePendingLibrary = (id: number) =>
 export const getScanJob = (jobId: string) =>
   client.get<ScanJob>(`/scan/jobs/${jobId}`).then((r) => r.data)
 
-export const listMedia = (params: {
-  q?: string
-  library_id?: number
-  scraped?: boolean
-  favorited?: boolean
-  in_progress?: boolean
-  tag?: string
-  studio?: string
-  subtitle_flag?: string
-  sort?: string
-  page?: number
-  page_size?: number
-}) =>
+export const listMedia = (
+  params: {
+    q?: string
+    library_id?: number
+    scraped?: boolean
+    favorited?: boolean
+    in_progress?: boolean
+    tag?: string
+    studio?: string
+    subtitle_flag?: string
+    sort?: string
+    page?: number
+    page_size?: number
+  },
+  signal?: AbortSignal,
+) =>
   client
-    .get<PaginatedMedia>(freshListPath('/media'), { params })
+    .get<PaginatedMedia>(freshListPath('/media'), { params, signal })
     .then((r) => r.data)
 
-export const listContinueWatching = (params?: { library_id?: number; limit?: number }) =>
-  client.get<ContinueWatchingItem[]>('/media/continue-watching', { params }).then((r) => r.data)
+export const listContinueWatching = (
+  params?: { library_id?: number; limit?: number },
+  signal?: AbortSignal,
+) => client.get<ContinueWatchingItem[]>('/media/continue-watching', { params, signal }).then((r) => r.data)
 
-export const getMediaFacets = (params?: { library_id?: number }) =>
-  client.get<MediaFacets>('/media/facets', { params }).then((r) => r.data)
+export const getMediaFacets = (params?: { library_id?: number }, signal?: AbortSignal) =>
+  client.get<MediaFacets>('/media/facets', { params, signal }).then((r) => r.data)
 
 export const getMedia = (id: number) => client.get<MediaDetail>(`/media/${id}`).then((r) => r.data)
 
@@ -155,12 +162,10 @@ export const listFavorites = (params?: { page?: number; page_size?: number; sort
 export const listFavoriteActors = (params?: { page?: number; page_size?: number }) =>
   client.get<PaginatedActors>('/favorites/actors', { params }).then((r) => r.data)
 
-export const listActors = (params?: {
-  q?: string
-  sort?: string
-  page?: number
-  page_size?: number
-}) => client.get<PaginatedActors>('/actors', { params }).then((r) => r.data)
+export const listActors = (
+  params?: { q?: string; sort?: string; page?: number; page_size?: number },
+  signal?: AbortSignal,
+) => client.get<PaginatedActors>('/actors', { params, signal }).then((r) => r.data)
 
 export const getActor = (id: number) => client.get<Actor>(`/actors/${id}`).then((r) => r.data)
 
@@ -178,13 +183,13 @@ export const listActorMedia = (
   params?: { page?: number; page_size?: number; sort?: string },
 ) => client.get<PaginatedMedia>(`/actors/${id}/media`, { params }).then((r) => r.data)
 
-export const playMedia = (id: number) =>
-  client.get<PlayInfo>(`/media/${id}/play`).then((r) => r.data)
+export const playMedia = (id: number, signal?: AbortSignal) =>
+  client.get<PlayInfo>(`/media/${id}/play`, { signal }).then((r) => r.data)
 
-export const getProgress = (id: number) =>
-  client.get<Progress>(`/media/${id}/progress`).then((r) => r.data)
+export const startPlaybackSession = (id: number) =>
+  client.post<PlaybackSession>(`/media/${id}/progress/session`, undefined, { timeout: 4000 }).then((r) => r.data)
 
-export const putProgress = (id: number, body: { position_sec: number; duration_sec?: number }) =>
+export const putProgress = (id: number, body: ProgressUpdate) =>
   client.put<Progress>(`/media/${id}/progress`, body).then((r) => r.data)
 
 export const deleteProgress = (id: number) => client.delete(`/media/${id}/progress`)

@@ -6,6 +6,8 @@ export interface TasksOverview {
   library_revisions: Record<string, number>
 }
 
+export type TaskAction = 'cancel' | 'resume' | 'retry' | 'confirm-prune'
+
 export const listTasks = (
   params?: { active_only?: boolean; limit?: number; offset?: number },
   signal?: AbortSignal,
@@ -14,7 +16,7 @@ export const listTasks = (
 export const getTasksOverview = (signal?: AbortSignal) =>
   client.get<TasksOverview>('/tasks/overview', { signal }).then((r) => r.data)
 
-export const taskAction = (id: string, action: 'cancel' | 'resume' | 'retry') =>
+export const taskAction = (id: string, action: TaskAction) =>
   client.post<BackgroundTask>(`/tasks/${id}/${action}`).then((r) => r.data)
 
 export const deleteTaskRecord = (id: string) => client.delete(`/tasks/${id}`)

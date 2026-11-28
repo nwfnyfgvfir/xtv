@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import VideoPlayer from '@/components/VideoPlayer.vue'
@@ -40,6 +40,8 @@ const coverPreviewVisible = ref(false)
 const editVisible = ref(false)
 const favLoading = ref(false)
 const playLoading = ref(false)
+let detailRequest = 0
+let playRequest: AbortController | undefined
 const { tasks, acceptTask, panelOpen } = useTasks()
 const scrapeSubmitting = ref(false)
 const currentTask = computed(() =>
@@ -156,20 +158,26 @@ function filterByTag(tagName: string) {
 }
 
 async function load() {
+  const request = ++detailRequest
+  const id = Number(props.id)
+  playRequest?.abort()
   loading.value = true
   coverPreviewVisible.value = false
   resetCover()
+  if (item.value?.id !== id) item.value = null
   playing.value = false
   play.value = null
   try {
-    item.value = await getMedia(Number(props.id))
-    if (route.query.autoplay === '1' && item.value) {
+    const detail = await getMedia(id)
+    if (request !== detailRequest) return
+    item.value = detail
+    if (route.query.autoplay === '1') {
       void onPlay()
     }
   } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '加载详情失败'))
+    if (request === detailRequest) ElMessage.error(getErrorMessage(e, '加载详情失败'))
   } finally {
-    loading.value = false
+    if (request === detailRequest) loading.value = false
   }
 }
 
@@ -228,16 +236,26 @@ function onScrapeSourceChange() {
 }
 
 async function onPlay() {
+  playRequest?.abort()
+  const controller = new AbortController()
+  playRequest = controller
+  const { signal } = controller
+  const id = Number(props.id)
   playLoading.value = true
   try {
-    play.value = await playMedia(Number(props.id))
+    const source = await playMedia(id, signal)
+    if (signal.aborted || Number(props.id) !== id) return
+    play.value = source
     playing.value = true
     await nextTick()
-    playerWrap.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (!signal.aborted) playerWrap.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '获取播放地址失败'))
+    if (!signal.aborted) ElMessage.error(getErrorMessage(e, '获取播放地址失败'))
   } finally {
-    playLoading.value = false
+    if (playRequest === controller) {
+      playRequest = undefined
+      playLoading.value = false
+    }
   }
 }
 
@@ -385,6 +403,10 @@ onMounted(() => {
   void load()
   void loadProviders()
 })
+onBeforeUnmount(() => {
+  detailRequest++
+  playRequest?.abort()
+})
 watch(() => props.id, load)
 </script>
 
@@ -515,7 +537,8 @@ watch(() => props.id, load)
           <span>{{ play.kind === 'local' ? '本地播放' : '直链播放' }}</span>
         </div>
         <VideoPlayer
-          :media-id="Number(id)"
+          :key="item.id"
+          :media-id="item.id"
           :src="play.play_url"
           :subtitles="play.subtitles || []"
           :autoplay="true"

@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AppIcon from './AppIcon.vue'
 import type { BackgroundTask, TaskItem } from '@/api/types'
-import { listFailedItems, listSkippedItems } from '@/api/tasks'
+import { listFailedItems, listSkippedItems, type TaskAction } from '@/api/tasks'
 import { isActiveTask, taskStatus, taskTitle, useTasks } from '@/composables/useTasks'
 import { getErrorMessage } from '@/utils/errors'
 
 const props = defineProps<{ task: BackgroundTask; history?: boolean }>()
-const { busy, control, panelOpen, removeRecord } = useTasks()
+const { tasks, busy, control, panelOpen, removeRecord } = useTasks()
 const failures = ref<TaskItem[]>([])
 const expanded = ref(false)
 const loadingFailures = ref(false)
@@ -17,6 +17,11 @@ const showSkipped = ref(false)
 const loadingSkipped = ref(false)
 const showDetails = ref(false)
 const compact = computed(() => Boolean(props.history && !isActiveTask(props.task)))
+const canConfirmPrune = computed(() => {
+  const task = props.task
+  return task.library_id != null && !isActiveTask(task) && Boolean(task.prune_confirmation_count) &&
+    tasks.value.find((row) => row.kind === 'scan' && row.library_id === task.library_id)?.job_id === task.job_id
+})
 const percentage = computed(() =>
   props.task.total ? Math.min(100, Math.round((props.task.processed / props.task.total) * 100)) : 0,
 )
@@ -33,11 +38,24 @@ const phase = computed(
     )[props.task.phase] || '',
 )
 
-async function act(action: 'cancel' | 'resume' | 'retry') {
+async function act(action: TaskAction) {
   try {
     await control(props.task, action)
   } catch (error) {
     ElMessage.error(getErrorMessage(error))
+  }
+}
+async function confirmPrune() {
+  if (!canConfirmPrune.value) return
+  try {
+    await ElMessageBox.confirm(
+      `请先确认媒体库目录和挂载状态。清理将移除 ${props.task.prune_confirmation_count} 条索引及关联的收藏和续看记录。`,
+      '确认清理索引',
+      { type: 'warning', confirmButtonText: '确认清理', cancelButtonText: '保留索引', confirmButtonClass: 'el-button--danger' },
+    )
+    if (canConfirmPrune.value) await act('confirm-prune')
+  } catch {
+    // Dismissing the dialog keeps the index.
   }
 }
 async function remove() {
@@ -145,7 +163,20 @@ watch(
       已扫描 {{ task.scanned }} · 新增 {{ task.created }} · 移除 {{ task.removed }} · 已刮削
       {{ task.scraped }}
     </p>
+    <p v-if="task.prune_confirmation_count" class="task-prune-warning" role="status">
+      扫描已保留 {{ task.prune_confirmation_count }} 条待清理索引，请检查媒体库挂载。
+    </p>
     <div class="task-actions">
+      <el-button
+        v-if="canConfirmPrune"
+        size="small"
+        plain
+        type="danger"
+        :disabled="!!busy"
+        :loading="busy === task.job_id"
+        @click="confirmPrune"
+        >确认清理索引</el-button
+      >
       <el-button v-if="compact" text size="small" :disabled="!!busy" @click="remove"
         >删除记录</el-button
       >
@@ -270,8 +301,13 @@ watch(
   color: var(--accent);
   white-space: nowrap;
 }
-.task-status.warning {
+.task-status.warning,
+.task-prune-warning {
   color: var(--danger);
+}
+.task-prune-warning {
+  font-size: 12px;
+  line-height: 1.5;
 }
 .task-library {
   margin: 9px 0 18px;

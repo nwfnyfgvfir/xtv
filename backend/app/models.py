@@ -50,6 +50,7 @@ class BackgroundJob(Base):
     created: Mapped[int] = mapped_column(Integer, default=0)
     scraped: Mapped[int] = mapped_column(Integer, default=0)
     removed: Mapped[int] = mapped_column(Integer, default=0)
+    prune_confirmation_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     waiting: Mapped[int] = mapped_column(Integer, default=0)
     scan_manifest_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
@@ -212,6 +213,14 @@ class PlaybackProgress(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     media: Mapped[MediaItem] = relationship(back_populates="progress")
+
+
+class PlaybackSession(Base):
+    __tablename__ = "playback_sessions"
+
+    media_id: Mapped[int] = mapped_column(ForeignKey("media_items.id", ondelete="CASCADE"), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    last_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class Favorite(Base):

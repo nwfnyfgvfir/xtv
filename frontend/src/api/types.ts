@@ -172,6 +172,18 @@ export interface Progress {
   updated_at?: string | null
 }
 
+export interface PlaybackSession extends Progress {
+  session_id: string
+}
+
+export interface ProgressUpdate {
+  position_sec: number
+  duration_sec?: number
+  completed: boolean
+  session_id: string
+  sequence: number
+}
+
 export type ImageProxyMode = 'site' | 'external'
 export type ScrapeSource = 'metatube' | 'stash'
 
@@ -237,6 +249,7 @@ export interface ScanJob {
 
 export interface BackgroundTask extends ScanJob {
   running_items?: number
+  prune_confirmation_count?: number
   kind: 'scan' | 'rescrape_pending' | 'rescrape'
   media_id: number | null
   media_label: string | null

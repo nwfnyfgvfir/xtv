@@ -167,6 +167,7 @@ curl -sS http://127.0.0.1:8000/api/health
 - **单片重刮**：详情页“管理与刮削”默认选择“跟随全局后端顺序”，按设置页的后端优先级依次尝试。也可明确选择 MetaTube 或 Stash 后端，再选择该后端的刮削器、优先级或自动选择；明确选择后仅尝试指定后端。本次选择随任务保存，不修改全局配置，继续和重试沿用原选择。各后端的连接地址和凭证需先在设置页保存。只创建该影片的一个刮削步骤，不遍历媒体库、不索引其他文件、不清理其他记录。
 - 服务重启后，排队任务继续执行；执行中的任务显示 **已中断**，点击 **继续未完成** 恢复。已入库成功的刮削和已完成步骤会被跳过。
 - 扫描包含文件索引、核对移除文件、自动刮削等步骤，进度以步骤计数；补刮和单片重刮以影片计数。扫描生成后续刮削清单时，总步骤数会增加。扫描中断或存在索引失败时会保留媒体记录，避免误清理。
+- 已有影片的媒体库全量扫描时若未找到可索引的文件，或增量扫描即将清空该库，任务会保留待清理的索引。从消息栏检查媒体目录和挂载状态后，可以点击 **确认清理索引**。确认会重新扫描并核对目录和待清理条目，匹配后移除这些索引及关联的收藏和续看进度。
 
 创建时保存刮削后端、源优先级、扫描扩展名及本次重刮来源；执行、继续和重试沿用该策略。服务连接地址与凭证使用执行时的设置，凭证不会复制到任务记录或任务接口。活动任务按操作类型和资源去重；参数不同的重复请求返回 `409`，便于先取消旧任务再提交。多个应用进程通过数据库旁的文件锁共用一个任务调度器。默认全局最多并发刮削 3 部影片；同一批影片及不同任务可同时处理，每部影片内部仍按来源优先级顺序查询。在设置页“媒体库 → 并发刮削数量”可调整为 1–8，改动在当前任务结束后生效，也可用 `TASK_CONCURRENCY` 配置默认值。扫描的文件索引、核对与同媒体库的批量操作仍按顺序执行，避免并发清理或重复处理同一影片。
 
@@ -175,6 +176,8 @@ SQLite 文件索引批次在进入嵌套事务前使用 `BEGIN IMMEDIATE` 申请
 接口：`POST /api/libraries/{id}/scan`、`POST /api/libraries/{id}/rescrape-pending`、`POST /api/media/{id}/rescrape-task` 均返回 `202` 和任务信息。`GET /api/tasks` 查询历史或活动任务，`GET /api/tasks/{id}` 查询进度，`GET /api/tasks/{id}/items?status=failed` 分页查看失败项；对 `/api/tasks/{id}/cancel`、`resume`、`retry` 发送 `POST` 操作任务。`GET /api/scan/jobs/{id}` 保留兼容查询，旧同步单片接口 `/api/media/{id}/rescrape` 已标记弃用。
 
 `DELETE /api/tasks/{id}` 删除单条已结束记录，`DELETE /api/tasks/history` 清空已结束任务；删除活动任务返回 `409`，这些接口沿用管理员鉴权和禁止缓存规则。
+
+对待确认的扫描任务发送 `POST /api/tasks/{id}/confirm-prune` 会提交一次重新核对的扫描。
 
 ### 原文件名查询与根目录扫描
 
@@ -388,12 +391,18 @@ conda run -n tv npm run dev
 
 ## 4. 测试
 
+在仓库根目录运行发布前的类型检查和回归测试。测试使用临时 SQLite 数据库和媒体目录。
+
 ```bash
-cd backend
-conda run -n tv python -m pytest -q
+conda run -n tv npm --prefix frontend ci
+conda run -n tv npm --prefix frontend run typecheck
+conda run -n tv npm --prefix frontend run build
+conda run -n tv python -m pip install -r backend/requirements.txt -r tests/requirements.txt
+conda run -n tv python -m playwright install chromium
+PYTHONPATH=backend conda run -n tv python -m pytest -q tests
 ```
 
-测试应使用独立的 `DATABASE_URL` / `MEDIA_ROOT`，避免写入真实媒体库。所有 Python、Node 和 npm 开发命令均通过 `conda run -n tv` 执行，无需在非交互式终端激活环境。
+所有 Python、Node 和 npm 开发命令均通过 `conda run -n tv` 执行，无需在非交互式终端激活环境。
 
 ---
 

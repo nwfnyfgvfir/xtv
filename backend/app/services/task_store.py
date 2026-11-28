@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from collections import defaultdict
+from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import case
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -55,18 +57,55 @@ def active_for_library(db: Session, library_id: int) -> bool:
 
 
 def task_out(db: Session, job: BackgroundJob) -> TaskOut:
-    errors = db.query(BackgroundJobItem).filter_by(job_id=job.job_id, status="failed").order_by(BackgroundJobItem.id).limit(10).all()
-    fields = {key: getattr(job, key) for key in (
-        "job_id", "kind", "status", "library_id", "library_name", "media_id", "media_label", "parent_id",
-        "phase", "current", "total", "processed", "succeeded", "failed", "skipped",
-        "scanned", "created", "scraped", "removed", "message", "cancel_requested",
-        "created_at", "updated_at", "finished_at",
-    )}
-    target_exists = job.library_id is not None and (job.kind != "rescrape" or db.get(MediaItem, job.media_id) is not None)
-    return TaskOut(**fields, running_items=db.query(BackgroundJobItem).filter_by(job_id=job.job_id, status='running', phase='scrape').count(),
-        errors=[f"{item.label}: {item.error}" for item in errors],
-        retryable=target_exists and job.status in TERMINAL and job.failed > 0 and db.query(BackgroundJob.job_id).filter_by(parent_id=job.job_id).first() is None,
-        resumable=target_exists and (job.status in {"interrupted", "cancelled"} or job.status == "error" and job.failed == 0))
+    return tasks_out(db, [job])[0]
+
+
+def tasks_out(db: Session, jobs: Sequence[BackgroundJob]) -> list[TaskOut]:
+    if not jobs:
+        return []
+    job_ids = [job.job_id for job in jobs]
+    running_counts = dict(db.execute(
+        select(BackgroundJobItem.job_id, func.count()).where(
+            BackgroundJobItem.job_id.in_(job_ids), BackgroundJobItem.status == "running", BackgroundJobItem.phase == "scrape",
+        ).group_by(BackgroundJobItem.job_id)
+    ).all())
+
+    # Seek the first ten failures per task using the (job_id, status, id) index.
+    failed_ids = (
+        select(BackgroundJobItem.id).where(
+            BackgroundJobItem.job_id == BackgroundJob.job_id, BackgroundJobItem.status == "failed",
+        ).order_by(BackgroundJobItem.id).limit(10).correlate(BackgroundJob)
+    )
+    errors: dict[str, list[str]] = defaultdict(list)
+    for job_id, label, error in db.execute(
+        select(BackgroundJob.job_id, BackgroundJobItem.label, BackgroundJobItem.error)
+        .select_from(BackgroundJob).join(BackgroundJobItem, BackgroundJobItem.id.in_(failed_ids))
+        .where(BackgroundJob.job_id.in_(job_ids)).order_by(BackgroundJobItem.id)
+    ):
+        errors[job_id].append(f"{label}: {error}")
+
+    retry_ids = [job.job_id for job in jobs if job.library_id is not None and job.status in TERMINAL and job.failed > 0]
+    retried = set(db.scalars(select(BackgroundJob.parent_id).where(BackgroundJob.parent_id.in_(retry_ids)))) if retry_ids else set()
+    target_ids = {job.media_id for job in jobs if job.kind == "rescrape" and job.media_id is not None}
+    existing_targets = set(db.scalars(select(MediaItem.id).where(MediaItem.id.in_(target_ids)))) if target_ids else set()
+
+    tasks = []
+    for job in jobs:
+        fields = {key: getattr(job, key) for key in (
+            "job_id", "kind", "status", "library_id", "library_name", "media_id", "media_label", "parent_id",
+            "phase", "current", "total", "processed", "succeeded", "failed", "skipped",
+            "scanned", "created", "scraped", "removed", "message", "cancel_requested",
+            "created_at", "updated_at", "finished_at", "prune_confirmation_count",
+        )}
+        target_exists = job.library_id is not None and (job.kind != "rescrape" or job.media_id in existing_targets)
+        tasks.append(TaskOut(
+            **fields,
+            running_items=running_counts.get(job.job_id, 0),
+            errors=errors.get(job.job_id, []),
+            retryable=target_exists and job.job_id in retry_ids and job.job_id not in retried,
+            resumable=target_exists and (job.status in {"interrupted", "cancelled"} or job.status == "error" and job.failed == 0),
+        ))
+    return tasks
 
 
 def enqueue(db: Session, kind: str, library: Library, *, media_id: int | None = None,
@@ -130,6 +169,16 @@ def cancel(db: Session, job: BackgroundJob) -> BackgroundJob:
 
     notify_task_event()
     return job
+
+
+def confirm_scan_prune(db: Session, job: BackgroundJob) -> BackgroundJob:
+    if job.kind != "scan" or job.status not in TERMINAL or not job.prune_confirmation_count:
+        raise TaskConflict("此扫描任务没有待确认的清理")
+    confirmation = json.loads(job.scan_manifest_json).get("prune_confirmation")
+    library = db.get(Library, job.library_id) if job.library_id is not None else None
+    if not confirmation or library is None or library.path != json.loads(job.params_json).get("library_path"):
+        raise TaskConflict("媒体库目录已变更，请新建扫描任务")
+    return enqueue(db, "scan", library, inputs={"prune_confirmation": confirmation})
 
 
 def _require_free(db: Session, job: BackgroundJob) -> str:

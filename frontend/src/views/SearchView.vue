@@ -1,7 +1,8 @@
 <script setup lang="ts">
 defineOptions({ name: 'SearchView' })
 
-import { onActivated, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppPagination from '@/components/AppPagination.vue'
 import ActorCard from '@/components/ActorCard.vue'
@@ -19,85 +20,100 @@ type SearchTab = 'media' | 'actors'
 
 const { route, page, replaceQuery, goPage, syncPageFromRoute } = usePagedRoute()
 
-const tab = ref<SearchTab>(route.query.tab === 'actors' ? 'actors' : 'media')
+const tab = computed<SearchTab>(() => route.query.tab === 'actors' ? 'actors' : 'media')
 const q = ref(queryString(route.query, 'q'))
-const libraryId = ref<number | null>(Number(route.query.library || 0) || null)
+const libraryId = ref<number | null>(Number(queryString(route.query, 'library')) || null)
 const libraries = ref<Library[]>([])
 const items = ref<MediaListItem[]>([])
 const actorItems = ref<Actor[]>([])
 const total = ref(0)
 const sort = ref<MediaSort>(loadMediaSort())
 const loading = ref(false)
-const searched = ref(Boolean(route.query.q || route.query.library || route.query.tab))
+const searched = ref(false)
 const PAGE_SIZE = DEFAULT_PAGE_SIZE
+let viewActive = false
+let syncedPath: string | undefined
+let searchRequest: AbortController | undefined
+let librariesRequest: AbortController | undefined
+let librariesLoaded = false
 
-function syncSearchQuery(nextPage: number, nextTab: SearchTab = tab.value) {
-  tab.value = nextTab
-  replaceQuery(
+function canSearch() {
+  return viewActive && route.name === 'search'
+}
+
+async function submitSearch(nextTab: SearchTab = tab.value) {
+  const path = route.fullPath
+  const result = await replaceQuery(
     {
       tab: nextTab === 'media' ? undefined : nextTab,
       q: q.value || undefined,
       library: nextTab === 'media' && libraryId.value ? String(libraryId.value) : undefined,
     },
-    nextPage,
+    1,
   )
+  if (route.fullPath === path && isNavigationFailure(result, NavigationFailureType.duplicated)) {
+    void runSearch()
+  }
 }
 
 async function runSearch() {
+  if (!canSearch()) return
+  searchRequest?.abort()
+  const controller = new AbortController()
+  searchRequest = controller
+  const { signal } = controller
+  const path = route.fullPath
+  const isCurrent = () => !signal.aborted && canSearch() && route.fullPath === path
+  const params = { q: queryString(route.query, 'q') || undefined, page: page.value, page_size: PAGE_SIZE }
   loading.value = true
   searched.value = true
+  items.value = []
+  actorItems.value = []
+  total.value = 0
   try {
     if (tab.value === 'actors') {
-      const data = await listActors({
-        q: q.value || undefined,
-        page: page.value,
-        page_size: PAGE_SIZE,
-      })
+      const data = await listActors(params, signal)
+      if (!isCurrent()) return
       actorItems.value = data.items
-      items.value = []
       total.value = data.total
     } else {
       const data = await listMedia({
-        q: q.value || undefined,
-        library_id: libraryId.value || undefined,
+        ...params,
+        library_id: Number(queryString(route.query, 'library')) || undefined,
         sort: sort.value,
-        page: page.value,
-        page_size: PAGE_SIZE,
-      })
+      }, signal)
+      if (!isCurrent()) return
       items.value = data.items
-      actorItems.value = []
       total.value = data.total
     }
   } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '搜索失败'))
+    if (isCurrent()) ElMessage.error(getErrorMessage(e, '搜索失败'))
   } finally {
-    loading.value = false
+    if (searchRequest === controller) {
+      searchRequest = undefined
+      loading.value = false
+    }
   }
 }
 
 function onTabChange(next: SearchTab) {
-  if (next === tab.value) return
-  syncSearchQuery(1, next)
-  void runSearch()
+  if (next !== tab.value) void submitSearch(next)
 }
 
 function onSearch() {
-  syncSearchQuery(1)
-  void runSearch()
+  void submitSearch()
 }
 
 function onSortChange(v: MediaSort) {
   sort.value = v
   saveMediaSort(v)
   if (searched.value && tab.value === 'media') {
-    syncSearchQuery(1)
-    void runSearch()
+    void submitSearch()
   }
 }
 
 function onPageChange(p: number) {
-  if (!goPage(p)) return
-  void runSearch()
+  goPage(p)
 }
 
 function onMediaRefreshed(updated: MediaListItem) {
@@ -112,50 +128,54 @@ function onActorRefreshed(updated: Actor) {
   }
 }
 
-watch(
-  () => [route.query.page, route.query.q, route.query.library, route.query.tab] as const,
-  () => {
-    const nextQ = queryString(route.query, 'q')
-    const nextLib = Number(route.query.library || 0) || null
-    const nextTab: SearchTab = route.query.tab === 'actors' ? 'actors' : 'media'
-    let changed = syncPageFromRoute()
-    if (nextQ !== q.value) {
-      q.value = nextQ
-      changed = true
-    }
-    if (nextLib !== libraryId.value) {
-      libraryId.value = nextLib
-      changed = true
-    }
-    if (nextTab !== tab.value) {
-      tab.value = nextTab
-      changed = true
-    }
-    if (changed && (searched.value || nextQ || nextLib || nextTab === 'actors')) {
-      searched.value = true
-      void runSearch()
-    }
-  },
-)
-
-onMounted(async () => {
-  try {
-    libraries.value = await listLibraries()
-  } catch {
-    /* ignore */
-  }
+function syncFromRoute() {
+  if (!canSearch() || syncedPath === route.fullPath) return
+  syncedPath = route.fullPath
   q.value = queryString(route.query, 'q')
-  libraryId.value = Number(route.query.library || 0) || null
-  tab.value = route.query.tab === 'actors' ? 'actors' : 'media'
-  if (q.value || libraryId.value || route.query.page || tab.value === 'actors') {
-    searched.value = true
+  libraryId.value = Number(queryString(route.query, 'library')) || null
+  syncPageFromRoute()
+  if (searched.value || q.value || libraryId.value || route.query.page || tab.value === 'actors') {
     void runSearch()
   }
-})
+}
 
-onActivated(() => {
+async function loadLibraries() {
+  const controller = new AbortController()
+  librariesRequest = controller
+  try {
+    const result = await listLibraries(controller.signal)
+    if (!controller.signal.aborted && canSearch()) {
+      libraries.value = result
+      librariesLoaded = true
+    }
+  } catch {
+    // Search remains usable without a library filter.
+  } finally {
+    if (librariesRequest === controller) librariesRequest = undefined
+  }
+}
+
+function activate() {
+  if (viewActive) return
+  viewActive = true
+  if (!librariesLoaded) void loadLibraries()
+  syncFromRoute()
   restoreListAnchor('actor')
-})
+}
+
+function deactivate() {
+  if (!viewActive) return
+  viewActive = false
+  if (searchRequest) syncedPath = undefined
+  searchRequest?.abort()
+  librariesRequest?.abort()
+}
+
+watch(() => route.fullPath, syncFromRoute)
+onMounted(activate)
+onActivated(activate)
+onDeactivated(deactivate)
+onBeforeUnmount(deactivate)
 
 watch(
   actorItems,
