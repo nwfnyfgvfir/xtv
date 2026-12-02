@@ -111,6 +111,7 @@ class MediaDetail(MediaListItem):
     created_at: datetime
     updated_at: datetime
     actors: list[ActorOut] = []
+    cover_version: str | None = None
 
 
 class MediaListQuery(BaseModel):
@@ -139,6 +140,9 @@ class MediaFacetsOut(BaseModel):
     studios: list[str] = []
 
 
+MediaMetadataField = Literal["title", "plot", "studio", "release_date", "runtime", "score", "tags", "actors"]
+
+
 class MediaMetadataUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=512)
     plot: str | None = Field(default=None, max_length=20000)
@@ -148,6 +152,7 @@ class MediaMetadataUpdate(BaseModel):
     score: float | None = Field(default=None, ge=0, le=10)
     tags: list[str] | None = None
     actors: list[str] | None = None
+    expected: dict[MediaMetadataField, str | int | float | list[str] | None] | None = None
 
 
 class RescrapeIn(BaseModel):

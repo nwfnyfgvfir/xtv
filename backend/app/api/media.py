@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 from collections import Counter
+from hashlib import sha256
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import ValidationError
 from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.tasks import conflict
-from app.db import fts_media_id_query, get_db
+from app.db import fts_media_id_query, get_db, reserve_sqlite_writer
 from app.deps import require_auth
 from app.models import (
     Actor,
@@ -30,6 +32,7 @@ from app.schemas import (
     MediaFacetsOut,
     MediaListItem,
     MediaListQuery,
+    MediaMetadataField,
     MediaMetadataUpdate,
     PaginatedDuplicateGroups,
     PaginatedMedia,
@@ -59,6 +62,10 @@ router = APIRouter()
 _IN_PROGRESS_MAX_RATIO = 0.97
 
 
+def _cover_version(item: MediaItem) -> str:
+    return sha256(json.dumps([item.cover_url, item.thumb_url]).encode()).hexdigest()
+
+
 def _with_proxied_images(
     item: MediaItem,
     *,
@@ -72,6 +79,7 @@ def _with_proxied_images(
     data.number = source_name(item.filename)
     attach_media_images(data, item, backup_map=backup_map)
     if detail and isinstance(data, MediaDetail):
+        data.cover_version = _cover_version(item)
         original_actors = {actor.id: actor for actor in item.actors}
         data.actors = [
             a.model_copy(
@@ -214,9 +222,11 @@ def batch_delete_media(
             delete_media_item(db, item)
             deleted.append(media_id)
         except HTTPException as exc:
+            db.rollback()
             detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
             failed.append(BatchDeleteFailure(id=media_id, error=detail))
         except Exception as exc:  # noqa: BLE001 — partial success for batch
+            db.rollback()
             failed.append(BatchDeleteFailure(id=media_id, error=str(exc)))
     return BatchDeleteResult(deleted=deleted, failed=failed)
 
@@ -471,14 +481,8 @@ def _sync_manual_actors(db: Session, item: MediaItem, actor_names: list[str]) ->
         db.delete(orphan)
 
 
-@router.patch("/{media_id}", response_model=MediaDetail)
-def update_media_metadata(
-    media_id: int,
-    body: MediaMetadataUpdate,
-    _: Annotated[dict, Depends(require_auth)],
-    db: Session = Depends(get_db),
-) -> MediaDetail:
-    """Manually edit metadata fields, tags, and actors for a media item."""
+def _media_for_edit(db: Session, media_id: int) -> MediaItem:
+    reserve_sqlite_writer(db)
     item = (
         db.query(MediaItem)
         .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite))
@@ -487,7 +491,50 @@ def update_media_metadata(
     )
     if not item:
         raise HTTPException(404, "media not found")
+    return item
 
+
+def _edit_value(item: MediaItem, field: MediaMetadataField):
+    if field == "actors":
+        return [actor.name for actor in item.actors]
+    if field == "tags":
+        try:
+            tags = json.loads(item.tags_json or "[]")
+        except ValueError:
+            return []
+        return [tag for tag in tags if isinstance(tag, str) and tag] if isinstance(tags, list) else []
+    return getattr(item, field)
+
+
+def _comparable_edit_value(field: MediaMetadataField, value):
+    if field == "actors" and isinstance(value, list):
+        return sorted(value)
+    if field in {"actors", "tags"} and value is None:
+        return []
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+def _check_edit_conflicts(
+    item: MediaItem, body: MediaMetadataUpdate, *, expected_cover_version: str | None = None,
+) -> None:
+    fields = []
+    for field, expected in (body.expected or {}).items():
+        if field in body.model_fields_set:
+            current = _comparable_edit_value(field, _edit_value(item, field))
+            if current not in (
+                _comparable_edit_value(field, expected),
+                _comparable_edit_value(field, getattr(body, field)),
+            ):
+                fields.append(field)
+    if expected_cover_version is not None and expected_cover_version != _cover_version(item):
+        fields.append("cover")
+    if fields:
+        raise HTTPException(409, {"message": "影片信息已在另一处更新", "fields": fields})
+
+
+def _apply_metadata(db: Session, item: MediaItem, body: MediaMetadataUpdate) -> None:
     fields_set = body.model_fields_set
     if "title" in fields_set:
         item.title = (body.title or "").strip() or None
@@ -515,14 +562,16 @@ def update_media_metadata(
     if "actors" in fields_set:
         _sync_manual_actors(db, item, body.actors or [])
 
+
+def _commit_media_edit(db: Session, item: MediaItem) -> MediaDetail:
     if item.scraped_at is None and any(
         [item.title, item.plot, item.studio, item.release_date, item.cover_url]
     ):
         item.scraped_at = utcnow()
     item.updated_at = utcnow()
-    db.add(item)
+    media_id, library_id = item.id, item.library_id
     db.commit()
-    bump_revision(item.library_id)
+    bump_revision(library_id)
 
     item = (
         db.query(MediaItem)
@@ -533,28 +582,42 @@ def update_media_metadata(
     return _detail_response(db, item)
 
 
+@router.patch("/{media_id}", response_model=MediaDetail)
+def update_media_metadata(
+    media_id: int,
+    body: MediaMetadataUpdate,
+    _: Annotated[dict, Depends(require_auth)],
+    db: Session = Depends(get_db),
+) -> MediaDetail:
+    """Manually edit metadata fields, tags, and actors for a media item."""
+    item = _media_for_edit(db, media_id)
+    _check_edit_conflicts(item, body)
+    _apply_metadata(db, item, body)
+    return _commit_media_edit(db, item)
+
+
 @router.post("/{media_id}/cover", response_model=MediaDetail)
-async def upload_media_cover(
+def upload_media_cover(
     media_id: int,
     _: Annotated[dict, Depends(require_auth)],
     file: UploadFile = File(...),
+    metadata: str | None = Form(default=None),
+    expected_cover_version: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ) -> MediaDetail:
-    """Upload a custom cover image into /data/scraped-images and bind it to media_id."""
-    item = (
-        db.query(MediaItem)
-        .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite))
-        .filter(MediaItem.id == media_id)
-        .one_or_none()
-    )
-    if not item:
-        raise HTTPException(404, "media not found")
-
-    raw = await file.read(MAX_IMAGE_BYTES + 1)
+    """Upload a custom cover and optionally save edited metadata in the same transaction."""
+    raw = file.file.read(MAX_IMAGE_BYTES + 1)
     if not raw:
         raise HTTPException(400, "上传的图片文件为空")
     if len(raw) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "图片体积超过 5 MiB 上限")
+
+    try:
+        body = MediaMetadataUpdate.model_validate_json(metadata) if metadata is not None else MediaMetadataUpdate()
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_url=False, include_context=False, include_input=False)) from exc
+    item = _media_for_edit(db, media_id)
+    _check_edit_conflicts(item, body, expected_cover_version=expected_cover_version)
 
     stored_url = store_image_bytes(raw)
     if not stored_url:
@@ -562,20 +625,8 @@ async def upload_media_cover(
 
     item.cover_url = stored_url
     item.thumb_url = stored_url
-    if item.scraped_at is None:
-        item.scraped_at = utcnow()
-    item.updated_at = utcnow()
-    db.add(item)
-    db.commit()
-    bump_revision(item.library_id)
-
-    item = (
-        db.query(MediaItem)
-        .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite))
-        .filter(MediaItem.id == media_id)
-        .one()
-    )
-    return _detail_response(db, item)
+    _apply_metadata(db, item, body)
+    return _commit_media_edit(db, item)
 
 
 @router.post("/{media_id}/rescrape-task", response_model=TaskOut, status_code=202)

@@ -2,9 +2,21 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TypedDict
 
 from app.config import get_settings
 from app.models import Library, MediaItem
+
+
+class FileMove(TypedDict):
+    source: str
+    identity: str
+
+
+def file_identity(file_stat: os.stat_result) -> str | None:
+    if file_stat.st_ino:
+        return f"{file_stat.st_dev}:{file_stat.st_ino}"
+    return None
 
 
 def root_path(lib: Library) -> Path:
@@ -50,11 +62,11 @@ def iter_files(root: Path, scopes: list[str] | None, *, checkpoint=None):
                     yield path
 
 
-def apply_source_name(item: MediaItem, path: Path) -> None:
+def apply_source_name(item: MediaItem, path: Path, *, renamed: bool = False) -> None:
     from app.services.naming import source_name, subtitle_flag, SOURCE_NAME_VERSION
 
     query = source_name(path.name)
-    if item.recognition_version == SOURCE_NAME_VERSION and item.number != query:
+    if not renamed and item.recognition_version == SOURCE_NAME_VERSION and item.number != query:
         item.scraped_at = None
     item.number = query
     item.subtitle_flag = subtitle_flag(path.name) or item.subtitle_flag

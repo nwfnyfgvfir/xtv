@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db import SessionLocal
+from app.db import SessionLocal, reserve_sqlite_writer
 from app.models import Library, MediaItem
 from app.services.actors import delete_orphan_actors
 from app.services.jobs import ScanJob, job_store
@@ -16,7 +17,8 @@ from app.services.library_revision import bump_revision
 from app.services.naming import source_name, subtitle_flag
 from app.services.scrape import scrape_media_item
 from app.services.strm import read_strm_target
-from app.services.scan_files import iter_files, scan_scope_reason, apply_source_name
+from app.services.scan_files import FileMove, apply_source_name, file_identity, iter_files, scan_scope_reason
+from app.services.subtitles import plan_sidecar_renames
 
 logger = logging.getLogger(__name__)
 
@@ -354,14 +356,59 @@ def refresh_paths(library_id: int, paths: list[str] | set[str]) -> dict:
         db.close()
 
 
-def _ingest_file(db: Session, lib: Library, path: Path, job: ScanJob, auto_scrape: bool) -> MediaItem:
+def _rename_source_missing(item: MediaItem, root: Path) -> bool:
+    source = Path(item.path)
+    if source.parent != root:
+        return False
+    try:
+        source.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _find_renamed_media(
+    db: Session, lib: Library, root: Path, file_stat: os.stat_result, source_type: str,
+    move: FileMove | None,
+) -> MediaItem | None:
+    identity = file_identity(file_stat)
+    if identity is None:
+        return None
+    matching = db.query(MediaItem).filter_by(library_id=lib.id, source_type=source_type)
+    mtime = str(file_stat.st_mtime_ns)
+    if move and move["identity"] == identity:
+        previous = matching.filter_by(path=move["source"]).one_or_none()
+        if previous is not None and _rename_source_missing(previous, root):
+            if previous.file_identity == identity or (
+                previous.file_identity is None and previous.file_mtime_ns == mtime
+                and previous.file_size == file_stat.st_size
+            ):
+                return previous
+
+    # A manual scan cannot distinguish a move from a set of hard links or
+    # multiple previously indexed names for the same file.
+    if file_stat.st_nlink != 1:
+        return None
+    candidates = matching.filter_by(
+        file_identity=identity, file_mtime_ns=mtime, file_size=file_stat.st_size,
+    ).limit(2).all()
+    if len(candidates) == 1 and _rename_source_missing(candidates[0], root):
+        return candidates[0]
+    return None
+
+
+def _ingest_file(
+    db: Session, lib: Library, path: Path, job: ScanJob, auto_scrape: bool, *, move: FileMove | None = None,
+) -> MediaItem:
     root = resolve_library_path(lib)
     resolved = path.resolve()
     if path.parent != root or resolved.parent != root:
         raise ValueError("仅处理媒体库根目录中的文件")
     if path.suffix.lower().lstrip('.') not in get_settings().extension_set:
         raise ValueError("不在扫描扩展名白名单中")
-    stat = path.stat()
+    file_stat = path.stat()
     abs_path = str(resolved)
     existing = (
         db.query(MediaItem)
@@ -369,13 +416,18 @@ def _ingest_file(db: Session, lib: Library, path: Path, job: ScanJob, auto_scrap
         .one_or_none()
     )
     query = source_name(path.name)
-    size = stat.st_size
+    size = file_stat.st_size
 
     source_type = "local"
     strm_target = None
     if path.suffix.lower() == ".strm":
         strm_target = read_strm_target(path)
         source_type = "strm"
+
+    renamed = False
+    if existing is None:
+        existing = _find_renamed_media(db, lib, root, file_stat, source_type, move)
+        renamed = existing is not None
 
     if existing is None:
         item = MediaItem(
@@ -393,6 +445,7 @@ def _ingest_file(db: Session, lib: Library, path: Path, job: ScanJob, auto_scrap
         job.created += 1
     else:
         item = existing
+        item.path = abs_path
         item.filename = path.name
         item.file_size = size
         item.source_type = source_type
@@ -402,8 +455,9 @@ def _ingest_file(db: Session, lib: Library, path: Path, job: ScanJob, auto_scrap
         db.add(item)
         db.flush()
 
-    apply_source_name(item, path)
-    item.file_mtime_ns = str(stat.st_mtime_ns)
+    apply_source_name(item, path, renamed=renamed)
+    item.file_mtime_ns = str(file_stat.st_mtime_ns)
+    item.file_identity = file_identity(file_stat)
     if not item.title:
         item.title = item.number or path.stem
     if auto_scrape and item.number and not item.scraped_at:
@@ -502,16 +556,18 @@ def rename_media_item(db: Session, library_id: int, media_id: int, new_filename:
     Extension is preserved from the original file when omitted; path
     traversal / separators are rejected.
     """
+    reserve_sqlite_writer(db)
     lib = db.get(Library, library_id)
     if not lib:
         return {"ok": False, "message": "library not found"}
-    item = db.get(MediaItem, media_id)
+    item = db.get(MediaItem, media_id, populate_existing=True)
     if not item:
         return {"ok": False, "message": "media not found"}
     if item.library_id != library_id:
         return {"ok": False, "message": "media not in library"}
 
     old_path = Path(item.path)
+    old_path = old_path.parent.resolve() / old_path.name
     if not old_path.exists() or not old_path.is_file():
         return {"ok": False, "message": "file not found on disk"}
 
@@ -541,30 +597,50 @@ def rename_media_item(db: Session, library_id: int, media_id: int, new_filename:
     new_path = old_path.with_name(new_name)
     if new_path.resolve() == old_path.resolve():
         return {"ok": False, "message": "same filename"}
-    if new_path.exists():
+    if os.path.lexists(new_path) or db.query(MediaItem.id).filter_by(library_id=lib.id, path=str(new_path)).first():
         return {"ok": False, "message": "target already exists"}
 
     # Stay inside the library root.
     try:
         root = resolve_library_path(lib)
-        new_path.resolve().relative_to(root)
+        old_path.resolve().relative_to(root)
+        new_path.relative_to(root)
     except ValueError:
         return {"ok": False, "message": "target outside library"}
 
+    moved: list[tuple[Path, Path]] = []
     try:
-        old_path.rename(new_path)
+        renames = plan_sidecar_renames(old_path, new_path)
+        for source, destination in [(old_path, new_path), *renames]:
+            if os.path.lexists(destination):
+                raise FileExistsError(f"已存在同名目标文件 {destination.name}")
+            source.rename(destination)
+            moved.append((source, destination))
+        resolved_destination = str(new_path.resolve())
         item.filename = new_path.name
-        item.path = str(new_path.resolve())
-        # Re-extract number/disc/subtitle flags from the new name when possible.
-        apply_source_name(item, new_path)
+        item.path = resolved_destination
+        apply_source_name(item, new_path, renamed=True)
         if subtitle_flag(old_path.name) and not subtitle_flag(new_path.name):
-            item.subtitle_flag = None
-        item.file_mtime_ns = str(new_path.stat().st_mtime_ns)
-        db.add(item)
+            try:
+                tags = json.loads(item.tags_json or "[]")
+            except ValueError:
+                tags = []
+            if not isinstance(tags, list) or not {"中文字幕", "中字"}.intersection(str(tag) for tag in tags):
+                item.subtitle_flag = None
+        file_stat = new_path.stat()
+        item.file_mtime_ns = str(file_stat.st_mtime_ns)
+        item.file_identity = file_identity(file_stat)
         db.commit()
-        bump_revision(library_id)
-        return {"ok": True, "new_path": str(new_path.resolve()), "new_filename": new_path.name}
     except Exception as exc:  # noqa: BLE001
-        logger.exception("rename_media_item failed")
+        for source, destination in reversed(moved):
+            try:
+                if os.path.lexists(source):
+                    raise FileExistsError(source)
+                destination.rename(source)
+            except OSError:
+                logger.exception("Could not restore renamed file %s", destination)
         db.rollback()
+        logger.exception("rename_media_item failed")
         return {"ok": False, "message": str(exc)}
+    bump_revision(library_id)
+    return {"ok": True, "new_path": resolved_destination, "new_filename": new_path.name}

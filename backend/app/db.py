@@ -57,6 +57,14 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def reserve_sqlite_writer(db: Session) -> None:
+    """Take the SQLite writer lock before reading rows that will be changed."""
+    if db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def _ensure_column(table: str, column: str, ddl_type: str, default_sql: str | None = None) -> None:
     insp = inspect(engine)
     if table not in insp.get_table_names():
@@ -79,6 +87,7 @@ def _ensure_indexes(bind_engine) -> None:
         "CREATE INDEX IF NOT EXISTS ix_media_scraped_at ON media_items (scraped_at)",
         "CREATE INDEX IF NOT EXISTS ix_media_subtitle_flag ON media_items (subtitle_flag)",
         "CREATE INDEX IF NOT EXISTS ix_media_studio ON media_items (studio)",
+        "CREATE INDEX IF NOT EXISTS ix_media_file_identity ON media_items (library_id, file_identity)",
         "CREATE INDEX IF NOT EXISTS ix_progress_updated ON playback_progress (updated_at)",
         "CREATE INDEX IF NOT EXISTS ix_media_actor_actor_id ON media_actors (actor_id)",
     ]
@@ -227,6 +236,7 @@ def init_db() -> None:
         ("recognition_notes", "TEXT", None),
         ("recognition_version", "VARCHAR(64)", None),
         ("file_mtime_ns", "VARCHAR(32)", None),
+        ("file_identity", "VARCHAR(64)", None),
     ):
         _ensure_column("media_items", column, ddl, default)
     _ensure_column("background_jobs", "waiting", "INTEGER", "0")

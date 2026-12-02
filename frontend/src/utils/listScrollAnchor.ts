@@ -19,6 +19,12 @@ export function hasPendingListAnchor(): boolean {
   return pending != null
 }
 
+export function replaceListAnchor(kind: ListAnchorKind, id: number, nextId?: number): void {
+  if (pending?.kind !== kind || pending.id !== id) return
+  pending = nextId == null ? null : { kind, id: nextId }
+  restoreGen++
+}
+
 function findCard(kind: ListAnchorKind, id: number): Element | null {
   if (typeof document === 'undefined') return null
   return document.querySelector(`[${ATTR[kind]}="${id}"]`)

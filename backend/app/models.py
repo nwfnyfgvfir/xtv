@@ -133,6 +133,7 @@ class MediaItem(Base):
         Index("ix_media_scraped_at", "scraped_at"),
         Index("ix_media_subtitle_flag", "subtitle_flag"),
         Index("ix_media_studio", "studio"),
+        Index("ix_media_file_identity", "library_id", "file_identity"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -146,6 +147,7 @@ class MediaItem(Base):
     recognition_notes: Mapped[str | None] = mapped_column(Text)
     recognition_version: Mapped[str | None] = mapped_column(String(64))
     file_mtime_ns: Mapped[str | None] = mapped_column(String(32))
+    file_identity: Mapped[str | None] = mapped_column(String(64))
     title: Mapped[str | None] = mapped_column(String(512), nullable=True)
     title_original: Mapped[str | None] = mapped_column(String(512), nullable=True)
     plot: Mapped[str | None] = mapped_column(Text, nullable=True)

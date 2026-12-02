@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import delete, literal, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
+from starlette.types import Send
 
 from app.config import get_settings
 from app.db import get_db
@@ -81,14 +82,33 @@ def _require_stream_access(
     raise HTTPException(401, "播放链接未授权或已过期，请返回页面重新获取")
 
 
-def _read_slice(path: Path, offset: int, size: int) -> bytes:
-    with path.open("rb") as f:
-        f.seek(offset)
-        return f.read(size)
+async def _read_range(path: Path, start: int, length: int):
+    async with await anyio.open_file(path, "rb") as file:
+        await file.seek(start)
+        while length:
+            chunk = await file.read(min(1024 * 1024, length))
+            if not chunk:
+                break
+            length -= len(chunk)
+            yield chunk
+
+
+class _RangeResponse(StreamingResponse):
+    def __init__(self, path: Path, start: int, length: int, content_type: str, headers: dict[str, str]):
+        self._range = _read_range(path, start, length)
+        super().__init__(self._range, status_code=206, media_type=content_type, headers=headers)
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            # A disconnected client can stop iteration while it is paused at a yield.
+            with anyio.CancelScope(shield=True):
+                await self._range.aclose()
 
 
 @router.get("/media/{media_id}/play", response_model=PlayInfo)
-async def play_info(
+def play_info(
     media_id: int,
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
@@ -163,7 +183,7 @@ async def stream_media(
         headers = {**base_headers, "Content-Length": str(file_size)}
         if request.method == "HEAD":
             return Response(status_code=200, media_type=content_type, headers=headers)
-        return FileResponse(path, media_type=content_type, filename=path.name, headers=base_headers)
+        return FileResponse(path, media_type=content_type, filename=path.name, headers=base_headers, stat_result=st)
 
     m = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
     if not m or (not m.group(1) and not m.group(2)):
@@ -199,24 +219,11 @@ async def stream_media(
     if request.method == "HEAD":
         return Response(status_code=206, media_type=content_type, headers=headers)
 
-    async def iterfile_async():
-        offset = start
-        remaining = length
-        chunk = 1024 * 1024
-        while remaining > 0:
-            read_size = min(chunk, remaining)
-            data = await anyio.to_thread.run_sync(_read_slice, path, offset, read_size)
-            if not data:
-                break
-            offset += len(data)
-            remaining -= len(data)
-            yield data
-
-    return StreamingResponse(iterfile_async(), status_code=206, media_type=content_type, headers=headers)
+    return _RangeResponse(path, start, length, content_type, headers)
 
 
 @router.get("/stream/{media_id}/subtitle")
-async def stream_subtitle(
+def stream_subtitle(
     media_id: int,
     user: Annotated[dict | None, Depends(optional_auth)],
     file: str = Query(..., min_length=1, max_length=512),

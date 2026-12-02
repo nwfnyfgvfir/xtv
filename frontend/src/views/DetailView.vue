@@ -137,6 +137,7 @@ const canTranslate = computed(() => {
 })
 
 function onMetadataSaved(updated: MediaDetail) {
+  if (updated.id !== Number(props.id)) return
   item.value = updated
   resetCover()
 }
@@ -164,7 +165,10 @@ async function load() {
   loading.value = true
   coverPreviewVisible.value = false
   resetCover()
-  if (item.value?.id !== id) item.value = null
+  if (item.value?.id !== id) {
+    item.value = null
+    editVisible.value = false
+  }
   playing.value = false
   play.value = null
   try {
@@ -702,7 +706,7 @@ watch(() => props.id, load)
         <img class="cover-original" :src="cover" :alt="item.title || item.filename" />
       </el-dialog>
       <el-dialog v-model="renameVisible" title="重命名文件" width="min(440px, 92vw)">
-        <p class="dialog-help">修改文件名，扩展名 {{ renameExt || '（无）' }} 将保持不变。</p>
+        <p class="dialog-help">新文件名使用扩展名 {{ renameExt || '（无）' }}，归属明确的字幕会同步改名。</p>
         <el-input
           v-model="renameInput"
           placeholder="新文件名"
@@ -718,7 +722,7 @@ watch(() => props.id, load)
           ></template
         >
       </el-dialog>
-      <MediaEditDialog v-model="editVisible" :media="item" @saved="onMetadataSaved" />
+      <MediaEditDialog :key="item.id" v-model="editVisible" :media="item" @saved="onMetadataSaved" />
     </template>
     <div v-else class="detail-empty">
       <AppIcon name="film" :size="36" />

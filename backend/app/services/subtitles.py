@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import mimetypes
+import os
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
+
+from app.config import get_settings
 
 SubtitleType = Literal["srt", "vtt", "ass"]
 
@@ -58,28 +63,81 @@ def is_sidecar_match(media_stem: str, filename: str) -> bool:
     return tl.startswith(sl + ".") or tl.startswith(sl + "-") or tl.startswith(sl + "_")
 
 
-def discover_sidecar_subtitles(media_path: Path) -> list[Path]:
-    """List matching subtitle files next to the media file."""
-    media_path = Path(media_path)
-    parent = media_path.parent
-    stem = media_path.stem
-    if not parent.is_dir():
-        return []
-    found: list[Path] = []
-    try:
-        entries = list(parent.iterdir())
-    except OSError:
-        return []
-    for p in entries:
-        try:
-            if not p.is_file():
-                continue
-        except OSError:
+def _media_stems(media_path: Path, entries: list[Path], *, replacing: Path | None = None) -> Counter[str]:
+    stem = media_path.stem.casefold()
+    stems = Counter({stem: 1})
+    extensions = get_settings().extension_set | {"strm", "ts"}
+    for path in entries:
+        sibling = path.stem.casefold()
+        if path == media_path or path == replacing or not (
+            sibling == stem or sibling.startswith((stem + ".", stem + "-", stem + "_"))
+        ):
             continue
-        if is_sidecar_match(stem, p.name):
-            found.append(p)
-    found.sort(key=lambda x: x.name.casefold())
-    return found
+        if path.suffix.lower().lstrip(".") in extensions or (mimetypes.guess_type(path.name)[0] or "").startswith("video/"):
+            if not path.is_dir():
+                stems[sibling] += 1
+    return stems
+
+
+def _owned_prefix(media_path: Path, sub: Path, stems: Counter[str]) -> int | None:
+    """Return the length of the unique, most specific media basename in a sidecar name."""
+    if not is_sidecar_match(media_path.stem, sub.name):
+        return None
+    name = sub.stem
+    target = media_path.stem.casefold()
+    boundaries = [m.start() for m in re.finditer(r"[.\-_]", name)]
+    for end in (len(name), *reversed(boundaries)):
+        prefix = name[:end].casefold()
+        count = stems.get(prefix, 0)
+        if count:
+            return end if prefix == target and count == 1 else None
+    return None
+
+
+def _resolved_subtitle(path: Path) -> Path | None:
+    candidate = path.resolve()
+    if (candidate.parent == path.parent and candidate.suffix.lower().lstrip(".") in SUBTITLE_EXTS
+            and candidate.is_file()):
+        return candidate
+    return None
+
+
+def _owned_sidecars(media_path: Path, entries: list[Path]) -> list[tuple[Path, int]]:
+    stems = _media_stems(media_path, entries)
+    owned = []
+    for path in entries:
+        length = _owned_prefix(media_path, path, stems)
+        if length is not None and _resolved_subtitle(path):
+            owned.append((path, length))
+    return owned
+
+
+def discover_sidecar_subtitles(media_path: Path) -> list[Path]:
+    """List sidecars that belong to this file among all sibling media files."""
+    try:
+        media_path = media_path.resolve()
+        owned = _owned_sidecars(media_path, list(media_path.parent.iterdir()))
+    except (OSError, RuntimeError):
+        return []
+    return sorted((path for path, _ in owned), key=lambda path: (path.name.casefold(), path.name))
+
+
+def plan_sidecar_renames(media_path: Path, new_path: Path) -> list[tuple[Path, Path]]:
+    entries = list(media_path.parent.iterdir())
+    owned = _owned_sidecars(media_path, entries)
+    new_stems = _media_stems(new_path, entries, replacing=media_path)
+    renames = []
+    destinations = set()
+    for path, length in owned:
+        destination = path.with_name(new_path.stem + path.name[length:])
+        if destination == path:
+            continue
+        if (os.path.lexists(destination) or destination in destinations
+                or _owned_prefix(new_path, destination, new_stems) is None):
+            raise ValueError(f"字幕重命名冲突，无法使用 {destination.name}")
+        renames.append((path, destination))
+        destinations.add(destination)
+    return renames
 
 
 def is_chinese_subtitle_name(filename: str) -> bool:
@@ -154,18 +212,16 @@ def resolve_sidecar_file(media_path: Path, filename: str) -> Path:
     if base != raw:
         raise ValueError("path traversal rejected")
 
-    if not is_sidecar_match(media_path.stem, base):
-        raise ValueError("filename does not match media sidecar rule")
-
-    parent = media_path.parent.resolve()
-    candidate = (parent / base).resolve()
-    if candidate.parent != parent:
-        raise ValueError("not a sibling of media file")
-    if candidate.suffix.lower().lstrip(".") not in SUBTITLE_EXTS:
-        raise ValueError("unsupported extension")
-    if not candidate.is_file():
-        raise ValueError("file missing")
-    return candidate
+    path = media_path.with_name(base)
+    try:
+        stems = _media_stems(media_path, list(media_path.parent.iterdir()))
+        if _owned_prefix(media_path, path, stems) is not None:
+            candidate = _resolved_subtitle(path)
+            if candidate is not None:
+                return candidate
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("subtitle could not be resolved") from exc
+    raise ValueError("subtitle missing or does not belong to this media file")
 
 
 def build_subtitle_tracks(media_id: int, media_path: Path) -> list[dict]:

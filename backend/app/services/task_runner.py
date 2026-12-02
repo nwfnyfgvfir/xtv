@@ -15,7 +15,7 @@ from sqlalchemy import or_
 from sqlalchemy.engine import make_url
 
 from app.config import get_settings
-from app.db import SessionLocal
+from app.db import SessionLocal, reserve_sqlite_writer
 from app.models import BackgroundJob, BackgroundJobItem, Library, MediaItem, utcnow
 from app.services import task_store as store
 from app.services import task_control
@@ -24,7 +24,7 @@ from app.services.jobs import ScanJob
 from app.services.library_revision import bump_revision
 from app.services.scanner import _ingest_file, _is_media_file, resolve_library_path
 from app.services.scrape import scrape_media_item
-from app.services.scan_files import iter_files, scan_scope_reason
+from app.services.scan_files import file_identity, iter_files, scan_scope_reason
 from app.services.naming import SOURCE_NAME_VERSION, subtitle_flag
 
 logger = logging.getLogger(__name__)
@@ -143,7 +143,7 @@ def _manifest(factory, job_id: str, stop: threading.Event | None) -> None:
                 checkpoint()
                 scopes.add(Path(scope).resolve())
             query = db.query(MediaItem.id, MediaItem.path, MediaItem.filename, MediaItem.file_size,
-                MediaItem.file_mtime_ns, MediaItem.recognition_version, MediaItem.number, MediaItem.scraped_at,
+                MediaItem.file_mtime_ns, MediaItem.file_identity, MediaItem.recognition_version, MediaItem.number, MediaItem.scraped_at,
                 MediaItem.subtitle_flag).filter(MediaItem.library_id == lib.id)
             # Common file events fetch only their own index rows. Large bursts use
             # one query and bounded ancestor checks instead of huge SQLite OR trees.
@@ -181,6 +181,7 @@ def _manifest(factory, job_id: str, stop: threading.Event | None) -> None:
                 same = (
                     media and media.file_size == file_stat.st_size
                     and media.file_mtime_ns == str(file_stat.st_mtime_ns)
+                    and media.file_identity == file_identity(file_stat)
                     and media.recognition_version == SOURCE_NAME_VERSION
                     and (not inferred_subtitle or media.subtitle_flag == inferred_subtitle)
                 )
@@ -346,10 +347,12 @@ def _step(factory, job_id: str, item_id: int, stop) -> None:
                     store.finish_item(db, job, item, "skipped", error="文件已移除")
                     return
                 counts = ScanJob(job_id=job_id)
-                media = _ingest_file(db, lib, Path(item.path), counts, auto_scrape=False)
+                params = json.loads(job.params_json)
+                move = params["inputs"].get("moves", {}).get(item.path)
+                media = _ingest_file(db, lib, Path(item.path), counts, auto_scrape=False, move=move)
                 item.media_id = media.id
                 stats = {"created": counts.created}
-                if json.loads(job.params_json).get("retry_only"):
+                if params.get("retry_only"):
                     stats["scanned"] = 1
                 store.finish_item(db, job, item, "succeeded", stats)
                 bump_revision(lib.id)
@@ -414,8 +417,9 @@ def _index_batch(factory, job_id: str, stop) -> None:
         # sqlite3's legacy mode does not BEGIN before SAVEPOINT. Reserve the
         # writer before taking a read snapshot, and keep released savepoints
         # inside the batch transaction so media and progress commit together.
-        if db.get_bind().dialect.name == "sqlite":
-            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        reserve_sqlite_writer(db)
+        params = json.loads(job.params_json)
+        moves = params["inputs"].get("moves", {})
         started = time.monotonic()
         for item in rows:
             stats, error, outcome = {}, None, "succeeded"
@@ -428,10 +432,10 @@ def _index_batch(factory, job_id: str, stop) -> None:
                         outcome, error = "skipped", reason or "文件已移除或扩展名不受支持"
                     else:
                         counts = ScanJob(job_id=job_id)
-                        media = _ingest_file(db, lib, path, counts, auto_scrape=False)
+                        media = _ingest_file(db, lib, path, counts, auto_scrape=False, move=moves.get(str(path)))
                         item.media_id = media.id
                         stats = {"created": counts.created}
-                        if json.loads(job.params_json).get("retry_only"):
+                        if params.get("retry_only"):
                             stats["scanned"] = 1
                     check_stop()
             except TaskStopped as exc:

@@ -1,3 +1,4 @@
+import { readonly, shallowRef } from 'vue'
 import client from './client'
 import type {
   Actor,
@@ -120,9 +121,11 @@ export const getMedia = (id: number) => client.get<MediaDetail>(`/media/${id}`).
 export const updateMediaMetadata = (id: number, body: MediaMetadataUpdate) =>
   client.patch<MediaDetail>(`/media/${id}`, body).then((r) => r.data)
 
-export const uploadMediaCover = (id: number, file: File) => {
+export const uploadMediaCover = (id: number, file: File, metadata?: MediaMetadataUpdate, coverVersion?: string) => {
   const formData = new FormData()
   formData.append('file', file)
+  if (metadata) formData.append('metadata', JSON.stringify(metadata))
+  if (coverVersion) formData.append('expected_cover_version', coverVersion)
   return client
     .post<MediaDetail>(`/media/${id}/cover`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -150,17 +153,25 @@ export const listDuplicates = (params?: { q?: string; page?: number; page_size?:
 export const batchDeleteMedia = (ids: number[]) =>
   client.post<BatchDeleteResult>('/media/batch-delete', { ids }).then((r) => r.data)
 
+const latestFavoriteChange = shallowRef<{ kind: 'media' | 'actor'; id: number; favorited: boolean }>()
+export const favoriteChange = readonly(latestFavoriteChange)
+
+function recordFavoriteChange<T extends { id: number; favorited?: boolean }>(kind: 'media' | 'actor', item: T): T {
+  latestFavoriteChange.value = { kind, id: item.id, favorited: Boolean(item.favorited) }
+  return item
+}
+
 export const favoriteMedia = (id: number) =>
-  client.post<MediaDetail>(`/media/${id}/favorite`).then((r) => r.data)
+  client.post<MediaDetail>(`/media/${id}/favorite`).then((r) => recordFavoriteChange('media', r.data))
 
 export const unfavoriteMedia = (id: number) =>
-  client.delete<MediaDetail>(`/media/${id}/favorite`).then((r) => r.data)
+  client.delete<MediaDetail>(`/media/${id}/favorite`).then((r) => recordFavoriteChange('media', r.data))
 
-export const listFavorites = (params?: { page?: number; page_size?: number; sort?: string }) =>
-  client.get<PaginatedMedia>('/favorites', { params }).then((r) => r.data)
+export const listFavorites = (params?: { page?: number; page_size?: number; sort?: string }, signal?: AbortSignal) =>
+  client.get<PaginatedMedia>('/favorites', { params, signal }).then((r) => r.data)
 
-export const listFavoriteActors = (params?: { page?: number; page_size?: number }) =>
-  client.get<PaginatedActors>('/favorites/actors', { params }).then((r) => r.data)
+export const listFavoriteActors = (params?: { page?: number; page_size?: number }, signal?: AbortSignal) =>
+  client.get<PaginatedActors>('/favorites/actors', { params, signal }).then((r) => r.data)
 
 export const listActors = (
   params?: { q?: string; sort?: string; page?: number; page_size?: number },
@@ -170,10 +181,10 @@ export const listActors = (
 export const getActor = (id: number) => client.get<Actor>(`/actors/${id}`).then((r) => r.data)
 
 export const favoriteActor = (id: number) =>
-  client.post<Actor>(`/actors/${id}/favorite`).then((r) => r.data)
+  client.post<Actor>(`/actors/${id}/favorite`).then((r) => recordFavoriteChange('actor', r.data))
 
 export const unfavoriteActor = (id: number) =>
-  client.delete<Actor>(`/actors/${id}/favorite`).then((r) => r.data)
+  client.delete<Actor>(`/actors/${id}/favorite`).then((r) => recordFavoriteChange('actor', r.data))
 
 export const rescrapeActorImage = (id: number) =>
   client.post<Actor>(`/actors/${id}/rescrape-image`).then((r) => r.data)

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import AppIcon from './AppIcon.vue'
-import { listActors, updateMediaMetadata, uploadMediaCover } from '@/api/media'
-import type { MediaDetail } from '@/api/types'
+import { getMedia, listActors, updateMediaMetadata, uploadMediaCover } from '@/api/media'
+import type { MediaDetail, MediaMetadataFields, MediaMetadataUpdate } from '@/api/types'
 import { getErrorMessage } from '@/utils/errors'
 
 const props = defineProps<{
@@ -22,6 +23,7 @@ const visible = computed({
 })
 
 const saving = ref(false)
+const conflictMessage = ref('')
 const title = ref('')
 const plot = ref('')
 const studio = ref('')
@@ -37,6 +39,16 @@ const coverFile = ref<File | null>(null)
 const coverPreviewUrl = ref('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
+type EditValues = Required<MediaMetadataFields>
+let initialValues: EditValues | undefined
+let originalScore: number | null = null
+let coverVersion: string | undefined
+
+const fieldLabels: Record<string, string> = {
+  title: '标题', plot: '剧情简介', studio: '片商', release_date: '发行日期',
+  runtime: '时长', score: '评分', tags: '标签', actors: '演员', cover: '封面',
+}
+
 function revokePreview() {
   if (coverPreviewUrl.value) {
     URL.revokeObjectURL(coverPreviewUrl.value)
@@ -44,8 +56,7 @@ function revokePreview() {
   }
 }
 
-function resetFromMedia() {
-  const m = props.media
+function resetFromMedia(m = props.media) {
   title.value = m.title || ''
   plot.value = m.plot || ''
   studio.value = m.studio || ''
@@ -54,7 +65,7 @@ function resetFromMedia() {
   score.value = m.score ?? undefined
   try {
     const parsed = m.tags_json ? JSON.parse(m.tags_json) : []
-    tags.value = Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : []
+    tags.value = Array.isArray(parsed) ? parsed.filter((tag): tag is string => typeof tag === 'string' && Boolean(tag)) : []
   } catch {
     tags.value = []
   }
@@ -63,6 +74,10 @@ function resetFromMedia() {
   actorInput.value = ''
   coverFile.value = null
   revokePreview()
+  initialValues = readEditValues()
+  originalScore = m.score ?? null
+  coverVersion = m.cover_version ?? undefined
+  conflictMessage.value = ''
 }
 
 watch(
@@ -173,31 +188,75 @@ function clearCoverSelection() {
   revokePreview()
 }
 
-async function onSave() {
-  if (tagInput.value.trim()) addTag()
-  if (actorInput.value.trim()) addActor()
+function readEditValues(): EditValues {
+  return {
+    title: title.value.trim() || null,
+    plot: plot.value.trim() || null,
+    studio: studio.value.trim() || null,
+    release_date: releaseDate.value.trim() || null,
+    runtime: runtime.value != null && Number.isFinite(runtime.value) ? Math.round(runtime.value) : null,
+    score: score.value != null && Number.isFinite(score.value) ? Number(score.value.toFixed(1)) : null,
+    tags: [...tags.value],
+    actors: [...actors.value],
+  }
+}
 
+async function reloadLatest() {
+  const id = props.media.id
   saving.value = true
   try {
-    let latest: MediaDetail | null = null
-    if (coverFile.value) {
-      latest = await uploadMediaCover(props.media.id, coverFile.value)
+    const latest = await getMedia(id)
+    if (props.media.id === id && visible.value) {
+      resetFromMedia(latest)
+      emit('saved', latest)
     }
-    latest = await updateMediaMetadata(props.media.id, {
-      title: title.value.trim() || null,
-      plot: plot.value.trim() || null,
-      studio: studio.value.trim() || null,
-      release_date: releaseDate.value.trim() || null,
-      runtime: runtime.value != null && Number.isFinite(runtime.value) ? Math.round(runtime.value) : null,
-      score: score.value != null && Number.isFinite(score.value) ? Number(score.value) : null,
-      tags: tags.value,
-      actors: actors.value,
-    })
+  } catch (err) {
+    ElMessage.error(getErrorMessage(err, '重新读取影片信息失败'))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function onSave() {
+  const initial = initialValues
+  if (!initial || saving.value) return
+  if (tagInput.value.trim()) addTag()
+  if (actorInput.value.trim()) addActor()
+  const edits = readEditValues()
+  const changed = (Object.keys(edits) as (keyof EditValues)[]).filter(
+    (field) => JSON.stringify(edits[field]) !== JSON.stringify(initial[field]),
+  )
+  const cover = coverFile.value
+  if (!cover && !changed.length) {
+    visible.value = false
+    return
+  }
+  const body: MediaMetadataUpdate = Object.fromEntries(changed.map((field) => [field, edits[field]]))
+  if (changed.length) {
+    body.expected = Object.fromEntries(changed.map((field) => [field, field === 'score' ? originalScore : initial[field]]))
+  }
+  const id = props.media.id
+  conflictMessage.value = ''
+  saving.value = true
+  try {
+    const latest = cover
+      ? await uploadMediaCover(id, cover, changed.length ? body : undefined, coverVersion)
+      : await updateMediaMetadata(id, body)
+    if (props.media.id !== id) return
     ElMessage.success('影片信息已保存')
     emit('saved', latest)
     visible.value = false
   } catch (err) {
-    ElMessage.error(getErrorMessage(err, '保存影片信息失败'))
+    if (props.media.id !== id) return
+    if (isAxiosError(err) && err.response?.status === 409) {
+      const fields: unknown = err.response.data?.detail?.fields
+      const labels = Array.isArray(fields) ? fields.map((field) => fieldLabels[field]).filter(Boolean) : []
+      conflictMessage.value = labels.length
+        ? `${labels.join('、')}已在另一处更新。当前草稿已保留。`
+        : getErrorMessage(err, '影片信息已在另一处更新')
+    } else {
+      ElMessage.error(getErrorMessage(err, '保存影片信息失败'))
+    }
   } finally {
     saving.value = false
   }
@@ -213,6 +272,10 @@ async function onSave() {
     append-to-body
   >
     <div class="edit-form">
+      <div v-if="conflictMessage" class="edit-conflict" role="alert">
+        <span>{{ conflictMessage }}</span>
+        <el-button text type="primary" :loading="saving" @click="reloadLatest">用最新信息替换草稿</el-button>
+      </div>
       <div
         class="cover-uploader"
         @dragover.prevent
@@ -360,6 +423,12 @@ async function onSave() {
 .edit-form {
   display: grid;
   gap: 16px;
+}
+.edit-conflict {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--danger);
 }
 .cover-uploader {
   display: grid;

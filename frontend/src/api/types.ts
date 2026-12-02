@@ -72,6 +72,7 @@ export interface MediaDetail extends MediaListItem {
   created_at: string
   updated_at: string
   actors: Actor[]
+  cover_version?: string | null
 }
 
 export interface PaginatedMedia {
@@ -93,7 +94,7 @@ export interface MediaFacets {
   studios: string[]
 }
 
-export interface MediaMetadataUpdate {
+export interface MediaMetadataFields {
   title?: string | null
   plot?: string | null
   studio?: string | null
@@ -102,6 +103,10 @@ export interface MediaMetadataUpdate {
   score?: number | null
   tags?: string[]
   actors?: string[]
+}
+
+export interface MediaMetadataUpdate extends MediaMetadataFields {
+  expected?: MediaMetadataFields
 }
 
 export interface ImageBackupStatus {

@@ -1,19 +1,19 @@
 <script setup lang="ts">
 defineOptions({ name: 'FavoritesView' })
 
-import { onActivated, onMounted, ref, watch } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppPagination from '@/components/AppPagination.vue'
 import ActorCard from '@/components/ActorCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
-import { listFavoriteActors, listFavorites } from '@/api/media'
+import { favoriteChange, listFavoriteActors, listFavorites } from '@/api/media'
 import type { Actor, MediaListItem, MediaSort } from '@/api/types'
 import { usePagedRoute } from '@/composables/usePagedRoute'
 import { getErrorMessage } from '@/utils/errors'
-import { restoreListAnchor } from '@/utils/listScrollAnchor'
+import { replaceListAnchor, restoreListAnchor, type ListAnchorKind } from '@/utils/listScrollAnchor'
 import { loadMediaSort, MEDIA_SORT_OPTIONS, saveMediaSort } from '@/utils/mediaSort'
-import { DEFAULT_PAGE_SIZE, queryString } from '@/utils/pageQuery'
+import { DEFAULT_PAGE_SIZE } from '@/utils/pageQuery'
 
 type FavTab = 'media' | 'actors'
 
@@ -25,104 +25,136 @@ const total = ref(0)
 const sort = ref<MediaSort>(loadMediaSort())
 const loading = ref(false)
 const PAGE_SIZE = DEFAULT_PAGE_SIZE
+let viewActive = false
+let needsReload = true
+let request: AbortController | undefined
+
+function canLoad() {
+  return viewActive && route.name === 'favorites'
+}
 
 async function load() {
+  if (!canLoad()) return
+  request?.abort()
+  const controller = new AbortController()
+  request = controller
+  const { signal } = controller
+  const params = { page: page.value, page_size: PAGE_SIZE }
+  const isCurrent = () => !signal.aborted && canLoad()
   loading.value = true
   try {
     if (tab.value === 'actors') {
-      const data = await listFavoriteActors({
-        page: page.value,
-        page_size: PAGE_SIZE,
-      })
+      const data = await listFavoriteActors(params, signal)
+      if (!isCurrent()) return
       actorItems.value = data.items
-      mediaItems.value = []
       total.value = data.total
     } else {
-      const data = await listFavorites({
-        page: page.value,
-        page_size: PAGE_SIZE,
-        sort: sort.value,
-      })
+      const data = await listFavorites({ ...params, sort: sort.value }, signal)
+      if (!isCurrent()) return
       mediaItems.value = data.items
-      actorItems.value = []
       total.value = data.total
     }
+    const lastPage = Math.max(1, Math.ceil(total.value / PAGE_SIZE))
+    if (page.value > lastPage && goPage(lastPage, { scroll: false })) {
+      void load()
+      return
+    }
+    needsReload = false
   } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '加载收藏失败'))
+    if (isCurrent()) ElMessage.error(getErrorMessage(e, '加载收藏失败'))
   } finally {
-    loading.value = false
+    if (request === controller) {
+      request = undefined
+      loading.value = false
+    }
   }
+}
+
+function loadSelection() {
+  mediaItems.value = []
+  actorItems.value = []
+  total.value = 0
+  needsReload = true
+  void load()
 }
 
 function onTabChange(next: FavTab) {
   if (next === tab.value) return
   tab.value = next
   replaceQuery({ tab: next === 'media' ? undefined : next }, 1)
-  void load()
+  loadSelection()
 }
 
 function onSortChange(v: MediaSort) {
   sort.value = v
   saveMediaSort(v)
   replaceQuery({ tab: tab.value === 'media' ? undefined : tab.value }, 1)
-  void load()
+  loadSelection()
 }
 
 function onPageChange(p: number) {
   if (!goPage(p)) return
-  void load()
+  loadSelection()
 }
 
-function onMediaRefreshed(updated: MediaListItem) {
-  if (!updated.favorited) {
-    mediaItems.value = mediaItems.value.filter((i) => i.id !== updated.id)
-    total.value = Math.max(0, total.value - 1)
-    return
+function removeFromList<T extends { id: number }>(items: T[], id: number, kind: ListAnchorKind): T[] {
+  const index = items.findIndex((item) => item.id === id)
+  if (index < 0) return items
+  const neighbor = items[index + 1] ?? items[index - 1]
+  replaceListAnchor(kind, id, neighbor?.id)
+  total.value = Math.max(0, total.value - 1)
+  return items.filter((item) => item.id !== id)
+}
+
+watch(favoriteChange, (change) => {
+  if (!change || (change.kind === 'actor') !== (tab.value === 'actors')) return
+  if (!change.favorited) {
+    if (change.kind === 'actor') actorItems.value = removeFromList(actorItems.value, change.id, change.kind)
+    else mediaItems.value = removeFromList(mediaItems.value, change.id, change.kind)
   }
-  const idx = mediaItems.value.findIndex((i) => i.id === updated.id)
-  if (idx >= 0) {
-    mediaItems.value[idx] = { ...mediaItems.value[idx], ...updated }
+  needsReload = true
+  if (canLoad()) void load()
+}, { flush: 'sync' })
+
+function syncRoute() {
+  if (!canLoad()) return
+  const nextTab: FavTab = route.query.tab === 'actors' ? 'actors' : 'media'
+  const pageChanged = syncPageFromRoute()
+  if (pageChanged || nextTab !== tab.value) {
+    tab.value = nextTab
+    loadSelection()
   }
 }
 
-function onActorRefreshed(updated: Actor) {
-  if (!updated.favorited) {
-    actorItems.value = actorItems.value.filter((a) => a.id !== updated.id)
-    total.value = Math.max(0, total.value - 1)
-    return
-  }
-  const idx = actorItems.value.findIndex((a) => a.id === updated.id)
-  if (idx >= 0) {
-    actorItems.value[idx] = { ...actorItems.value[idx], ...updated }
+watch(() => [route.query.page, route.query.tab] as const, syncRoute)
+
+function activate() {
+  if (viewActive) return
+  viewActive = true
+  syncRoute()
+  if (needsReload && !request) void load()
+  if (tab.value === 'actors') restoreListAnchor('actor')
+}
+
+function deactivate() {
+  viewActive = false
+  if (request) {
+    needsReload = true
+    request.abort()
+    request = undefined
+    loading.value = false
   }
 }
 
-watch(
-  () => [route.query.page, route.query.tab] as const,
-  () => {
-    const nextTab: FavTab = route.query.tab === 'actors' ? 'actors' : 'media'
-    let changed = syncPageFromRoute()
-    if (nextTab !== tab.value) {
-      tab.value = nextTab
-      changed = true
-    }
-    if (changed) void load()
-  },
-)
-
-onMounted(() => {
-  tab.value = queryString(route.query, 'tab') === 'actors' ? 'actors' : 'media'
-  void load()
-})
-
-onActivated(() => {
-  restoreListAnchor('actor')
-})
+onMounted(activate)
+onActivated(activate)
+onDeactivated(deactivate)
+onBeforeUnmount(deactivate)
 
 watch(
   actorItems,
   () => {
-    restoreListAnchor('actor')
+    if (canLoad() && tab.value === 'actors') restoreListAnchor('actor')
   },
   { flush: 'post' },
 )
@@ -182,7 +214,6 @@ watch(
         :items="mediaItems"
         empty-title="暂无收藏"
         empty-hint="在片库卡片或详情页点心形即可收藏"
-        @refreshed="onMediaRefreshed"
       />
     </template>
     <template v-else>
@@ -192,7 +223,6 @@ watch(
           v-for="a in actorItems"
           :key="a.id"
           :actor="a"
-          @refreshed="onActorRefreshed"
         />
       </div>
       <el-empty v-else description="暂无收藏演员">

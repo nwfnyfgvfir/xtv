@@ -1,7 +1,10 @@
+import base64
+import json
 import os
 import re
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -44,7 +47,7 @@ def seed_libraries(api, media_root):
 
 
 @contextmanager
-def run_app(root, password=""):
+def run_app(root, password="", *, scan_debounce=15):
     dist = REPO / "frontend" / "dist"
     assert (dist / "index.html").is_file(), "Run npm run build in frontend before these tests"
     shutil.copytree(REPO / "backend" / "app", root / "app", ignore=shutil.ignore_patterns(
@@ -55,7 +58,8 @@ def run_app(root, password=""):
     media_root = root / "media"
     env = dict(os.environ, DATABASE_URL=f"sqlite:///{root.joinpath('app.db').as_posix()}",
                MEDIA_ROOT=str(media_root), ADMIN_PASSWORD=password, AUTH_REQUIRED="true",
-               JWT_SECRET="", METATUBE_BASE_URL="", AUTO_SCRAPE="false", AUTO_TRANSLATE="false")
+               JWT_SECRET="", METATUBE_BASE_URL="", AUTO_SCRAPE="false", AUTO_TRANSLATE="false",
+               SCAN_EVENT_DEBOUNCE_SECONDS=str(scan_debounce))
     log_path = root / "uvicorn.log"
     with log_path.open("w", encoding="utf-8") as log:
         server = subprocess.Popen(
@@ -401,3 +405,182 @@ def test_completed_or_dismissed_progress_cannot_be_restored_by_old_writes(app_ur
         assert save(1, 25, session_id=latest) == 25
         api.delete(path).raise_for_status()
         assert save(2, 65, session_id=latest) == 0
+
+
+def test_sidecar_ownership_applies_to_playback_rename_and_delete(tmp_path):
+    with run_app(tmp_path) as url, httpx.Client(base_url=url, trust_env=False, timeout=5) as api:
+        folder = tmp_path / "media" / "local"
+        for name in ("DEMO.mp4", "DEMO-CD2.mp4", "SOLO.mp4", "TIE.mp4", "TIE.mkv"):
+            (folder / name).write_bytes(b"video fixture")
+        for name in ("DEMO.srt", "DEMO-CD2.zh.srt", "SOLO.zh.srt", "TIE.srt"):
+            (folder / name).write_text("1\n00:00:00,000 --> 00:00:01,000\nSubtitle\n")
+        wait_for_task(api, api.post("/api/libraries/1/scan").raise_for_status().json())
+        items = api.get("/api/media", params={"library_id": 1}).raise_for_status().json()["items"]
+        ids = {item["filename"]: item["id"] for item in items}
+
+        def tracks(name):
+            data = api.get(f"/api/media/{ids[name]}/play").raise_for_status().json()
+            return [track["filename"] for track in data["subtitles"]]
+
+        assert tracks("DEMO.mp4") == ["DEMO.srt"]
+        assert tracks("DEMO-CD2.mp4") == ["DEMO-CD2.zh.srt"]
+        wrong_track = api.get(f"/api/stream/{ids['DEMO.mp4']}/subtitle", params={"file": "DEMO-CD2.zh.srt"})
+        assert wrong_track.status_code == 400
+        assert tracks("TIE.mp4") == tracks("TIE.mkv") == []
+
+        deleted = api.post("/api/media/batch-delete", json={"ids": [ids["DEMO.mp4"], ids["TIE.mp4"]]})
+        assert deleted.raise_for_status().json()["deleted"] == [ids["DEMO.mp4"], ids["TIE.mp4"]]
+        assert not (folder / "DEMO.srt").exists()
+        assert tracks("DEMO-CD2.mp4") == ["DEMO-CD2.zh.srt"]
+        assert tracks("TIE.mkv") == ["TIE.srt"]
+
+        rename = f"/api/media/{ids['SOLO.mp4']}/rename"
+        collision = folder / "NEW-SOLO.zh.srt"
+        collision.write_text("existing subtitle")
+        assert api.put(rename, json={"new_filename": "NEW-SOLO"}).status_code == 400
+        assert (folder / "SOLO.mp4").is_file()
+        assert tracks("SOLO.mp4") == ["SOLO.zh.srt"]
+        assert collision.read_text() == "existing subtitle"
+        collision.rename(tmp_path / collision.name)
+        renamed = api.put(rename, json={"new_filename": "NEW-SOLO"}).raise_for_status().json()
+        assert renamed["filename"] == "NEW-SOLO.mp4"
+        assert tracks("SOLO.mp4") == ["NEW-SOLO.zh.srt"]
+        assert not (folder / "SOLO.zh.srt").exists()
+
+
+@pytest.mark.parametrize("automatic", [False, True], ids=["manual", "native-move-of-upgraded-record"])
+def test_external_rename_keeps_media_identity_and_metadata(tmp_path, automatic):
+    with run_app(tmp_path, scan_debounce=0) as url, httpx.Client(base_url=url, trust_env=False, timeout=5) as api:
+        source = tmp_path / "media" / "local" / "SMOKE-001.strm"
+        before = api.get("/api/media/1").raise_for_status().json()
+        api.patch("/api/media/1", json={"title": "Curated title", "tags": ["Curated tag"]}).raise_for_status()
+        api.post("/api/media/1/favorite").raise_for_status()
+        api.put("/api/media/1/progress", json={"position_sec": 45, "duration_sec": 120}).raise_for_status()
+        if automatic:
+            # Legacy rows already had size and mtime but no recorded device/inode.
+            with sqlite3.connect(tmp_path / "app.db") as db:
+                db.execute("UPDATE media_items SET file_identity = NULL WHERE id = 1")
+            api.patch("/api/libraries/1", json={"auto_scan_enabled": True}).raise_for_status()
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                library = api.get("/api/libraries").raise_for_status().json()[0]
+                if library["watch_mode"] == "native":
+                    break
+                time.sleep(0.05)
+            else:
+                pytest.fail("Native watch did not start")
+
+        destination = source.with_name("RENAMED-001.strm")
+        source.rename(destination)
+        if automatic:
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                after = api.get("/api/media/1").raise_for_status().json()
+                if after["filename"] == destination.name:
+                    break
+                time.sleep(0.05)
+            else:
+                pytest.fail("Native move did not update the existing row")
+        else:
+            job = wait_for_task(api, api.post("/api/libraries/1/scan").raise_for_status().json())
+            assert (job["created"], job["removed"]) == (0, 0)
+            after = api.get("/api/media/1").raise_for_status().json()
+
+        assert after["id"] == before["id"]
+        assert after["filename"] == destination.name
+        assert after["title"] == "Curated title" and json.loads(after["tags_json"]) == ["Curated tag"]
+        assert after["favorited"]
+        assert api.get("/api/media/1/progress").raise_for_status().json()["position_sec"] == 45
+        if not automatic:
+            # Equal size and timestamps alone must not merge distinct files.
+            replacement = destination.with_name("COPIED-001.strm")
+            shutil.copy2(destination, replacement)
+            destination.rename(tmp_path / destination.name)
+            job = wait_for_task(api, api.post("/api/libraries/1/scan").raise_for_status().json())
+            assert (job["created"], job["removed"]) == (1, 1)
+            copied = api.get("/api/media", params={"library_id": 1}).raise_for_status().json()["items"][0]
+            assert copied["id"] != before["id"] and not copied["favorited"]
+
+
+def test_cover_and_metadata_are_saved_together_on_edit(tmp_path):
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=")
+    with run_app(tmp_path) as url, httpx.Client(base_url=url, trust_env=False, timeout=5) as api:
+        before = api.get("/api/media/1").raise_for_status().json()
+        api.patch("/api/media/1", json={"title": "New title from another page"}).raise_for_status()
+
+        def upload(expected_title):
+            return api.post("/api/media/1/cover", files={"file": ("cover.png", png, "image/png")}, data={
+                "metadata": json.dumps({"title": "Title with new cover", "expected": {"title": expected_title}}),
+                "expected_cover_version": before["cover_version"],
+            })
+
+        assert upload(before["title"]).status_code == 409
+        current = api.get("/api/media/1").raise_for_status().json()
+        assert not current["cover_url"]
+        assert current["title"] == "New title from another page"
+        edited = upload(current["title"]).raise_for_status().json()
+        assert edited["cover_version"] != before["cover_version"]
+        assert edited["cover_url"] and edited["title"] == "Title with new cover"
+
+
+def test_edits_to_different_fields_are_kept_and_same_field_conflicts(page, app_url):
+    route = "/api/media/2"
+    with httpx.Client(base_url=app_url, trust_env=False, timeout=5) as api:
+        api.patch(route, json={"title": "Original title", "studio": "Original studio"}).raise_for_status()
+    other = page.context.new_page()
+
+    def open_edit(tab):
+        tab.get_by_role("button", name="编辑信息").click()
+
+    def save(tab):
+        with tab.expect_response(lambda res: res.url.endswith(route) and res.request.method == "PATCH") as result:
+            tab.get_by_role("button", name="保存修改").click()
+        return result.value
+
+    for tab in (page, other):
+        tab.goto(app_url + "/media/2", wait_until="domcontentloaded")
+        open_edit(tab)
+
+    page.get_by_placeholder("影片显示标题").fill("Edited title")
+    other.get_by_placeholder("如 S1 NO.1 STYLE").fill("Edited studio")
+    assert save(page).ok
+    saved = save(other)
+    assert saved.request.post_data_json == {"studio": "Edited studio", "expected": {"studio": "Original studio"}}
+    assert (saved.json()["title"], saved.json()["studio"]) == ("Edited title", "Edited studio")
+
+    for tab in (page, other):
+        expect(tab.get_by_role("dialog", name="编辑影片信息")).to_be_hidden()
+        open_edit(tab)
+    page.get_by_placeholder("影片显示标题").fill("First title edit")
+    other_title = other.get_by_placeholder("影片显示标题")
+    other_title.fill("Second title draft")
+    assert save(page).ok
+    assert save(other).status == 409
+    dialog = other.get_by_role("dialog", name="编辑影片信息")
+    expect(dialog.get_by_role("alert")).to_contain_text("标题已在另一处更新")
+    expect(other_title).to_have_value("Second title draft")
+    other.get_by_role("button", name="用最新信息替换草稿").click()
+    expect(other_title).to_have_value("First title edit")
+
+
+def test_returning_to_favorites_immediately_removes_unfavorited_card(page, app_url):
+    path = "/favorites"
+    with httpx.Client(base_url=app_url, trust_env=False, timeout=5) as api:
+        for media_id in (1, 2):
+            api.post(f"/api/media/{media_id}/favorite").raise_for_status()
+
+    page.goto(app_url + path, wait_until="domcontentloaded")
+    card = page.locator('[data-media-id="1"]')
+    card.locator("a").click()
+    with page.expect_response(lambda res: res.url.endswith("/api/media/1/favorite") and res.request.method == "DELETE"):
+        page.get_by_role("button", name="已收藏", exact=True).click()
+    expect(page.get_by_role("button", name="收藏影片")).to_be_visible()
+
+    delayed = []
+    page.route("**/api/favorites?*", lambda route: delayed.append(route))
+    with page.expect_request("**/api/favorites?*"):
+        page.get_by_role("button", name="返回上一页").click()
+    expect(page).to_have_url(app_url + path)
+    expect(card).to_have_count(0)
+    expect(page.locator('[data-media-id="2"]')).to_be_visible()
+    delayed[0].continue_()

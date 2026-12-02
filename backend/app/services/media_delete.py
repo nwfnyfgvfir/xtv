@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.db import reserve_sqlite_writer
 from app.models import Library, MediaItem
 from app.services.actors import delete_orphan_actors
 from app.services.library_revision import bump_revision
@@ -100,6 +101,11 @@ def delete_media_index(db: Session, item: MediaItem) -> None:
 
 def delete_media_item(db: Session, item: MediaItem) -> None:
     """Unified delete: local files + index; non-local index only."""
+    reserve_sqlite_writer(db)
+    current = db.get(MediaItem, item.id, populate_existing=True)
+    if current is None:
+        raise HTTPException(404, "media not found")
+    item = current
     if (item.source_type or "").lower() == "local":
         delete_local_media(db, item)
     else:

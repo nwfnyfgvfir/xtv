@@ -14,7 +14,7 @@ from watchdog.observers.polling import PollingObserver
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Library
-from app.services.scan_files import scan_scope_reason, root_path
+from app.services.scan_files import FileMove, file_identity, root_path, scan_scope_reason
 from app.services.task_store import enqueue, active_for_library, TaskConflict
 
 logger = logging.getLogger(__name__)
@@ -45,8 +45,18 @@ class Handler(FileSystemEventHandler):
             if raw and media_event_path(str(raw)):
                 path = Path(str(raw))
                 paths.append(str(path))
-        if paths:
-            self.manager.schedule(self.library_id, paths)
+        if not paths:
+            return
+        moves: dict[str, FileMove] = {}
+        if event.event_type == "moved" and len(paths) == 2:
+            source, destination = (os.path.abspath(path) for path in paths)
+            try:
+                identity = file_identity(Path(destination).stat())
+            except OSError:
+                identity = None
+            if identity and source != destination:
+                moves[destination] = {"source": source, "identity": identity}
+        self.manager.schedule(self.library_id, paths, moves=moves)
 
 
 @dataclass
@@ -63,6 +73,7 @@ class AutoScanner:
         self.factory = factory
         self.states: dict[int, WatchState] = {}
         self.pending: dict[int, set[str]] = {}
+        self.pending_moves: dict[int, dict[str, FileMove]] = {}
         self.deadlines: dict[int, float] = {}
         self.first_events: dict[int, float] = {}
         self.generations: dict[int, int] = {}
@@ -90,16 +101,26 @@ class AutoScanner:
         self.dirty = True
         self.wake.set()
 
-    def schedule(self, library_id, paths, *, immediate=False, now=None):
+    def schedule(self, library_id, paths, *, moves: dict[str, FileMove] | None = None, immediate=False, now=None):
         now = time.monotonic() if now is None else now
         state = self.states.get(library_id)
+        paths = {os.path.abspath(path) for path in paths}
         if state:
             root = root_path(state.library)
-            paths = [raw for raw in paths if not scan_scope_reason(Path(os.path.abspath(raw)), root)]
+            paths = {path for path in paths if not scan_scope_reason(Path(path), root)}
         if not paths:
             return
         with self.lock:
             self.pending.setdefault(library_id, set()).update(paths)
+            for destination, move in (moves or {}).items():
+                source = move["source"]
+                if source in paths and destination in paths:
+                    pending = self.pending_moves.setdefault(library_id, {})
+                    earlier = pending.get(source)
+                    if earlier is not None and earlier["identity"] == move["identity"]:
+                        move = earlier
+                    if move["source"] != destination:
+                        pending[destination] = move
             self.generations[library_id] = self.generations.get(library_id, 0) + 1
             first = self.first_events.setdefault(library_id, now)
             self.deadlines[library_id] = now if immediate else min(now + get_settings().scan_event_debounce_seconds, first + 60)
@@ -149,6 +170,7 @@ class AutoScanner:
         if not keep_pending:
             with self.lock:
                 self.pending.pop(library_id, None)
+                self.pending_moves.pop(library_id, None)
                 self.deadlines.pop(library_id, None)
                 self.first_events.pop(library_id, None)
                 self.generations.pop(library_id, None)
@@ -163,13 +185,17 @@ class AutoScanner:
                 state.last_error = '文件事件监听已停止，请检查后重新保存扫描设置；期间可手动扫描'
                 logger.error('File event monitor stopped for library=%s', library_id)
         with self.lock:
-            ready = [(library_id, set(paths), self.generations.get(library_id, 0)) for library_id, paths in self.pending.items() if self.deadlines.get(library_id, now + 1) <= now]
-        for library_id, paths, generation in ready:
+            ready = [
+                (library_id, set(paths), dict(self.pending_moves.get(library_id, {})), self.generations.get(library_id, 0))
+                for library_id, paths in self.pending.items() if self.deadlines.get(library_id, now + 1) <= now
+            ]
+        for library_id, paths, moves, generation in ready:
             with self.factory() as db:
                 lib = db.get(Library, library_id)
                 if lib is None or not lib.enabled or not lib.auto_scan_enabled:
                     with self.lock:
                         self.pending.pop(library_id, None)
+                        self.pending_moves.pop(library_id, None)
                         self.deadlines.pop(library_id, None)
                         self.first_events.pop(library_id, None)
                         self.generations.pop(library_id, None)
@@ -178,7 +204,10 @@ class AutoScanner:
                     self.deadlines[library_id] = now + 30
                     continue
                 try:
-                    enqueue(db, "scan", lib, inputs={"paths": coalesce_paths(paths)})
+                    inputs = {"paths": coalesce_paths(paths)}
+                    if moves:
+                        inputs["moves"] = moves
+                    enqueue(db, "scan", lib, inputs=inputs)
                     with self.lock:
                         # A repeated event for the same path can arrive while enqueue
                         # wakes the worker; retain it for a second readiness check.
@@ -189,6 +218,7 @@ class AutoScanner:
                             self.pending[library_id] = remaining
                         else:
                             self.pending.pop(library_id, None)
+                            self.pending_moves.pop(library_id, None)
                             self.deadlines.pop(library_id, None)
                             self.first_events.pop(library_id, None)
                             self.generations.pop(library_id, None)
