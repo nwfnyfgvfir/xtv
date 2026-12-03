@@ -99,6 +99,16 @@ class MediaListItem(BaseModel):
     disc: str | None = None
 
 
+class ProgressOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    media_id: int
+    position_sec: float = Field(ge=0, allow_inf_nan=False)
+    duration_sec: float | None = Field(default=None, allow_inf_nan=False)
+    hidden_from_continue_watching: bool = False
+    updated_at: datetime | None = None
+
+
 class MediaDetail(MediaListItem):
     path: str
     plot: str | None = None
@@ -112,6 +122,7 @@ class MediaDetail(MediaListItem):
     updated_at: datetime
     actors: list[ActorOut] = []
     cover_version: str | None = None
+    progress: ProgressOut | None = None
 
 
 class MediaListQuery(BaseModel):
@@ -239,17 +250,17 @@ class ProgressIn(BaseModel):
         return self
 
 
-class ProgressOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    media_id: int
-    position_sec: float
-    duration_sec: float | None = None
-    updated_at: datetime | None = None
-
-
 class PlaybackSessionOut(ProgressOut):
     session_id: str
+
+
+class ContinueWatchingVisibilityIn(BaseModel):
+    hidden: bool
+
+
+class ProgressResetOut(BaseModel):
+    undo_token: str = Field(min_length=32, max_length=32)
+    progress: ProgressOut
 
 
 class SettingsOut(BaseModel):

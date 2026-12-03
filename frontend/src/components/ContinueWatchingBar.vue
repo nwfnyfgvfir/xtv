@@ -1,55 +1,26 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import AppIcon from './AppIcon.vue'
 import CoverPlaceholder from './CoverPlaceholder.vue'
 import FallbackImage from './FallbackImage.vue'
-import { deleteProgress } from '@/api/media'
 import type { ContinueWatchingItem } from '@/api/types'
-import { getErrorMessage } from '@/utils/errors'
+import { formatTime } from '@/utils/format'
 import { mediaImageCandidates } from '@/utils/imageCandidates'
 
 defineProps<{
   items: ContinueWatchingItem[]
+  hidingId: number | null
 }>()
 
 const emit = defineEmits<{
-  dismissed: [mediaId: number]
+  hide: [mediaId: number]
   viewAll: []
 }>()
 
-const dismissingId = ref<number | null>(null)
-
-function formatClock(sec: number | null | undefined): string {
-  if (sec == null || !Number.isFinite(sec) || sec < 0) return '00:00'
-  const s = Math.floor(sec % 60)
-  const m = Math.floor(sec / 60) % 60
-  const h = Math.floor(sec / 3600)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
-}
-
 function progressLabel(item: ContinueWatchingItem): string {
-  const cur = formatClock(item.position_sec)
-  if (item.duration_sec && item.duration_sec > 0) {
-    return `${cur} / ${formatClock(item.duration_sec)}`
-  }
-  return `已看 ${cur}`
-}
-
-async function onDismiss(e: Event, item: ContinueWatchingItem) {
-  e.preventDefault()
-  e.stopPropagation()
-  if (dismissingId.value != null) return
-  dismissingId.value = item.id
-  try {
-    await deleteProgress(item.id)
-    emit('dismissed', item.id)
-  } catch (err) {
-    ElMessage.error(getErrorMessage(err, '移除观看记录失败'))
-  } finally {
-    dismissingId.value = null
-  }
+  const position = formatTime(item.position_sec)
+  return item.duration_sec && item.duration_sec > 0
+    ? `${position} / ${formatTime(item.duration_sec)}`
+    : `已看 ${position}`
 }
 </script>
 
@@ -59,19 +30,18 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
       <div class="cw-title">
         <AppIcon name="clock" :size="16" />
         <h2>继续观看</h2>
-        <span class="cw-count">{{ items.length }}</span>
       </div>
       <button type="button" class="cw-more" @click="emit('viewAll')">
-        筛选观看中 <AppIcon name="chevron" :size="13" />
+        查看观看中 <AppIcon name="chevron" :size="13" />
       </button>
     </div>
 
     <div class="cw-rail">
-      <article v-for="item in items" :key="item.id" class="cw-card">
+      <article v-for="item in items" :key="item.id" class="cw-card" :data-continue-id="item.id">
         <router-link
           :to="{ path: `/media/${item.id}`, query: { autoplay: '1' } }"
           class="cw-link"
-          :aria-label="`继续播放 ${item.title || item.number || item.filename}`"
+          :aria-label="`继续播放 ${item.title || item.number || item.filename}，${progressLabel(item)}`"
         >
           <div class="cw-poster">
             <FallbackImage
@@ -85,31 +55,28 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
                 :filename="item.filename"
               />
             </FallbackImage>
-            <div class="cw-overlay">
-              <span class="cw-play-badge"><AppIcon name="play" :size="15" /></span>
-              <span class="cw-time">{{ progressLabel(item) }}</span>
-            </div>
-            <div class="cw-progress-track" aria-hidden="true">
+            <span class="cw-play-badge"><AppIcon name="play" :size="15" /></span>
+            <div v-if="item.duration_sec" class="cw-progress-track" aria-hidden="true">
               <div
                 class="cw-progress-fill"
-                :style="{ width: `${Math.max(4, Math.min(99, item.progress_percent || 8))}%` }"
+                :style="{ width: `${item.progress_percent}%` }"
               />
             </div>
           </div>
           <div class="cw-meta">
-            <span class="cw-number">{{ item.number || item.filename }}</span>
-            <p class="cw-name" :title="item.title || item.filename">
-              {{ item.title || item.filename }}
+            <p class="cw-name" :title="item.title || item.number || item.filename">
+              {{ item.title || item.number || item.filename }}
             </p>
+            <span class="cw-time">{{ progressLabel(item) }}</span>
           </div>
         </router-link>
         <button
           type="button"
           class="cw-dismiss"
-          :disabled="dismissingId === item.id"
-          title="从继续观看中移除"
-          aria-label="从继续观看中移除"
-          @click="(e) => onDismiss(e, item)"
+          :disabled="hidingId !== null"
+          title="移出继续观看"
+          :aria-label="`移出继续观看 ${item.title || item.number || item.filename}`"
+          @click="emit('hide', item.id)"
         >
           <AppIcon name="close" :size="14" />
         </button>
@@ -120,8 +87,8 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
 
 <style scoped>
 .cw-section {
-  margin-bottom: 26px;
-  padding: 16px 18px 18px;
+  margin-bottom: 18px;
+  padding: 2px 12px 10px;
   border-radius: 12px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
@@ -131,7 +98,6 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
 }
 .cw-title {
   display: flex;
@@ -145,14 +111,6 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
   font-weight: 600;
   letter-spacing: 0.01em;
 }
-.cw-count {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--muted);
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--panel);
-}
 .cw-more {
   display: inline-flex;
   align-items: center;
@@ -164,6 +122,7 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
   cursor: pointer;
   padding: 4px 6px;
   border-radius: 6px;
+  min-height: 44px;
 }
 .cw-more:hover {
   color: var(--accent);
@@ -172,18 +131,32 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
 .cw-rail {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(196px, 224px);
-  gap: 14px;
+  grid-auto-columns: min(266px, 90%);
+  gap: 8px;
   overflow-x: auto;
   padding-bottom: 4px;
   scrollbar-width: thin;
+  scroll-snap-type: inline proximity;
 }
 .cw-card {
-  position: relative;
-  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  scroll-snap-align: start;
 }
 .cw-link {
-  display: block;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 78px minmax(0, 1fr);
+  padding: 4px;
+  gap: 8px;
+  border-radius: 8px;
+}
+.cw-link:focus-visible {
+  outline-offset: -2px;
 }
 .cw-poster {
   position: relative;
@@ -195,37 +168,38 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
 }
 .cw-poster :deep(img),
 .cw-poster :deep(.cover-placeholder) {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  display: block;
   object-fit: fill;
 }
-.cw-overlay {
-  position: absolute;
-  inset: auto 0 4px 0;
-  padding: 18px 8px 6px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: linear-gradient(to top, rgb(0 0 0 / 0.78), transparent);
-  pointer-events: none;
+.cw-poster :deep(.cover-placeholder) {
+  padding: 0;
+}
+.cw-poster :deep(.glyph) {
+  font-size: 26px;
 }
 .cw-play-badge {
-  width: 26px;
-  height: 26px;
+  position: absolute;
+  left: 4px;
+  bottom: 6px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   background: var(--accent);
-  color: var(--bg);
+  color: var(--on-accent);
 }
 .cw-time {
+  display: block;
   font-family: var(--font-mono);
-  font-size: 10px;
-  color: #fff;
-  background: rgb(0 0 0 / 0.55);
-  padding: 2px 6px;
-  border-radius: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cw-progress-track {
   position: absolute;
@@ -240,36 +214,26 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
   background: var(--accent);
 }
 .cw-meta {
-  margin-top: 8px;
   min-width: 0;
-}
-.cw-number {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--accent);
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .cw-name {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 12px;
+  font-weight: 600;
   color: var(--text-soft);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .cw-dismiss {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 1px solid rgb(255 255 255 / 0.18);
-  background: rgb(15 15 15 / 0.72);
-  color: #fff;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -281,15 +245,36 @@ async function onDismiss(e: Event, item: ContinueWatchingItem) {
   opacity: 1;
 }
 .cw-dismiss:hover {
-  background: rgb(180 40 40 / 0.9);
+  background: var(--panel-hover);
+  color: var(--text);
 }
-@media (hover: none), (max-width: 768px) {
+@media (hover: none) {
+  .cw-dismiss {
+    opacity: 1;
+  }
+}
+@media (max-width: 640px) {
+  .cw-section {
+    padding: 2px 10px 8px;
+    margin-bottom: 12px;
+  }
   .cw-rail {
-    grid-auto-columns: minmax(168px, 190px);
-    gap: 10px;
+    grid-auto-columns: min(248px, 90%);
+  }
+  .cw-link {
+    grid-template-columns: 66px minmax(0, 1fr);
   }
   .cw-dismiss {
-    opacity: 0.92;
+    opacity: 1;
+  }
+}
+@media (max-width: 640px) and (max-height: 620px) {
+  .cw-section {
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+  }
+  .cw-link {
+    grid-template-columns: 54px minmax(0, 1fr);
   }
 }
 </style>

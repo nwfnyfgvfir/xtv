@@ -42,6 +42,7 @@ function onOpen() {
 
 async function toggleFav(e: Event) {
   e.stopPropagation()
+  if (favLoading.value) return
   favLoading.value = true
   try {
     const res = favorited.value
@@ -97,13 +98,16 @@ async function toggleFav(e: Event) {
       class="fav"
       type="button"
       :class="{ on: favorited }"
-      :disabled="favLoading"
+      :aria-disabled="favLoading"
       :aria-label="favorited ? '取消收藏' : '收藏'"
       :aria-pressed="favorited"
+      :aria-busy="favLoading"
       @click="toggleFav"
     >
-      <span v-if="favLoading" class="fav-spin" aria-hidden="true" />
-      <AppIcon v-else name="heart" :size="17" />
+      <span class="fav-badge" aria-hidden="true">
+        <span v-if="favLoading" class="fav-spin" />
+        <AppIcon v-else name="heart" :size="14" />
+      </span>
     </button>
   </article>
 </template>
@@ -203,46 +207,65 @@ async function toggleFav(e: Event) {
 }
 .fav {
   position: absolute;
-  right: 8px;
-  top: 8px;
+  right: 0;
+  top: 0;
   z-index: 4;
   display: grid;
   place-items: center;
-  width: 33px;
-  height: 33px;
+  width: 48px;
+  height: 48px;
+  padding: 0;
   border: 0;
-  border-radius: 7px;
-  background: #102027c9;
-  color: #e8f1ec;
+  border-radius: 0;
+  background: transparent;
   opacity: 0;
   cursor: pointer;
+  touch-action: manipulation;
+  transition: opacity var(--dur-2);
+}
+.fav-badge {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #102027c9;
+  color: #e8f1ec;
+  pointer-events: none;
   transition:
-    opacity var(--dur-2),
+    color var(--dur-2),
     background-color var(--dur-2);
 }
 .card:hover .fav,
 .card:focus-within .fav,
 .fav.on,
-.fav:disabled {
+.fav[aria-disabled='true'] {
   opacity: 1;
 }
-.fav:hover {
+.fav:hover .fav-badge {
   background: #173b30;
   color: #b2efd0;
 }
-.fav.on {
+.fav.on .fav-badge {
   color: #b2efd0;
   background: #16362be6;
 }
 .fav.on :deep(svg) {
   fill: currentColor;
 }
-.fav:disabled {
+.fav:focus-visible {
+  outline: none;
+}
+.fav:focus-visible .fav-badge {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fav[aria-disabled='true'] {
   cursor: wait;
 }
 .fav-spin {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   border: 2px solid #b2efd044;
   border-top-color: #b2efd0;
   border-radius: 50%;
@@ -291,12 +314,12 @@ async function toggleFav(e: Event) {
   margin: 7px 0 0;
   letter-spacing: 0.025em;
 }
-@media (hover: none) {
+@media (hover: none), (any-pointer: coarse) {
   .fav {
     opacity: 1;
-    width: 44px;
-    height: 44px;
   }
+}
+@media (hover: none) {
   .hover-action {
     display: none;
   }

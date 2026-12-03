@@ -78,6 +78,19 @@ export function safeRedirectPath(raw: unknown): string {
   return trimmed
 }
 
+let loggingOut = false
+
+export async function logoutToLogin() {
+  if (loggingOut) return
+  loggingOut = true
+  try {
+    const failure = await router.push({ name: 'login' })
+    if (!failure && router.currentRoute.value.name === 'login') useAuth().logout()
+  } finally {
+    loggingOut = false
+  }
+}
+
 router.beforeEach(async (to) => {
   await ensureAuthReady()
   const { authEnabled, isAuthenticated } = useAuth()
@@ -85,6 +98,7 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   if (to.name === 'login' && authEnabled.value && isAuthenticated.value) {
+    if (loggingOut && !to.query.redirect) return true
     return safeRedirectPath(to.query.redirect)
   }
   return true

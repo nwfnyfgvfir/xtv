@@ -126,6 +126,60 @@ def test_first_open_uses_fresh_library_data(page, app_url):
     expect_selected_library(page, "Library A", "SMOKE-001")
 
 
+def test_poster_favorite_responds_to_taps_outside_its_badge(browser, app_url):
+    with browser.new_context(viewport={"width": 375, "height": 667}, is_mobile=True, has_touch=True) as context:
+        page = context.new_page()
+        page.goto(app_url, wait_until="domcontentloaded")
+        favorite = page.locator('[data-media-id="1"]').get_by_role("button")
+        favorite.scroll_into_view_if_needed()
+        target = favorite.bounding_box()
+        badge = favorite.locator(".fav-badge").bounding_box()
+        assert target["width"] >= 44 and target["height"] >= 44
+        assert badge["width"] <= 24 and badge["height"] <= 24
+
+        left = target["x"] + 3
+        right = target["x"] + target["width"] - 3
+        middle = target["y"] + target["height"] / 2
+        assert left < badge["x"] and right > badge["x"] + badge["width"]
+        initial = favorite.get_attribute("aria-pressed")
+        page.touchscreen.tap(left, middle)
+        expect(favorite).to_have_attribute("aria-pressed", "false" if initial == "true" else "true")
+        page.touchscreen.tap(right, middle)
+        expect(favorite).to_have_attribute("aria-pressed", initial)
+        expect(page).to_have_url(app_url + "/")
+
+        page.touchscreen.tap(target["x"] - 8, middle)
+        expect(page).to_have_url(app_url + "/media/1")
+
+
+def test_poster_favorite_keeps_keyboard_focus_while_saving(page, app_url):
+    page.goto(app_url, wait_until="domcontentloaded")
+    card = page.locator('[data-media-id="1"]')
+    favorite = card.get_by_role("button")
+    card.get_by_role("link").focus()
+    page.keyboard.press("Tab")
+    expect(favorite).to_be_focused()
+    initial = favorite.get_attribute("aria-pressed")
+
+    pending = []
+    path = "**/api/media/1/favorite"
+    page.route(path, lambda route: pending.append(route))
+    with page.expect_request(path):
+        page.keyboard.press("Space")
+    expect(favorite).to_have_attribute("aria-busy", "true")
+    expect(favorite).to_be_focused()
+    page.keyboard.press("Enter")
+    assert len(pending) == 1
+    pending[0].continue_()
+    expect(favorite).to_have_attribute("aria-pressed", "false" if initial == "true" else "true")
+    expect(favorite).to_be_focused()
+
+    page.unroute(path)
+    page.keyboard.press("Enter")
+    expect(favorite).to_have_attribute("aria-pressed", initial)
+    expect(page).to_have_url(app_url + "/")
+
+
 def test_switching_libraries_aborts_the_previous_request(page, app_url):
     delayed = []
 
@@ -161,8 +215,56 @@ def test_switching_filters_aborts_the_previous_request(page, app_url):
         page.get_by_role("button", name="未刮削", exact=True).click()
     with page.expect_event("requestfailed", is_unscraped):
         page.get_by_role("button", name="已收藏", exact=True).click()
-    expect(page.get_by_text("这里还没有影片", exact=True)).to_be_visible()
+    expect(page.get_by_text("没有符合筛选条件的影片", exact=True)).to_be_visible()
     expect(page.locator("[data-media-id]")).to_have_count(0)
+    page.get_by_role("button", name="清除筛选").click()
+    expect_selected_library(page, "Library A", "SMOKE-001")
+
+
+def test_loading_failure_offers_retry_instead_of_the_empty_library_state(page, app_url):
+    pattern = "**/api/libraries/query/**"
+    page.route(pattern, lambda route: route.fulfill(status=503))
+    page.goto(app_url + "/?library=1", wait_until="domcontentloaded")
+    expect(page.get_by_role("alert")).to_contain_text("无法加载媒体库")
+    expect(page.get_by_text("还没有媒体库", exact=True)).to_have_count(0)
+    page.unroute(pattern)
+    page.get_by_role("button", name="重新加载").click()
+    expect_selected_library(page, "Library A", "SMOKE-001")
+
+
+def test_mobile_library_and_detail_keep_browsing_and_playback_above_navigation(page, tmp_path):
+    title = "沿着海岸线旅行：从港口出发，记录岛屿之间的四季与日常"
+    with run_app(tmp_path) as url, httpx.Client(base_url=url, trust_env=False, timeout=5) as api:
+        api.patch("/api/media/1", json={
+            "title": title, "studio": "海岸工作室",
+            "tags": ["自然地理", "沿海", "四季", "旅行", "人物故事", "城市", "摄影", "群岛"],
+        }).raise_for_status()
+        api.put("/api/media/1/progress", json={"position_sec": 754, "duration_sec": 3120}).raise_for_status()
+        page.set_viewport_size({"width": 375, "height": 667})
+        page.goto(url, wait_until="domcontentloaded")
+        expect(page.get_by_role("region", name="继续观看")).to_be_visible()
+        expect_selected_library(page, "Library A", title)
+        page.evaluate("document.fonts.ready")
+        nav = page.get_by_role("navigation", name="手机主导航").bounding_box()
+        heading = page.locator("[data-media-id] h3").bounding_box()
+        assert heading["y"] + heading["height"] <= nav["y"]
+
+        tag = page.get_by_role("combobox", name="按标签筛选")
+        expect(tag).to_be_hidden()
+        toggle = page.get_by_role("button", name="筛选与排序")
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(tag).to_be_visible()
+        expect(page.get_by_role("combobox", name="影片排序")).to_be_visible()
+        toggle.click()
+        expect(tag).to_be_hidden()
+
+        page.goto(url + "/media/1", wait_until="domcontentloaded")
+        play = page.get_by_role("button", name="从 12:34 继续")
+        expect(play).to_be_visible()
+        page.evaluate("document.fonts.ready")
+        bounds = play.bounding_box()
+        assert bounds["height"] >= 44 and bounds["y"] + bounds["height"] <= nav["y"]
 
 
 def test_polling_fallback_pauses_and_resumes_with_the_view(page, app_url):
@@ -244,6 +346,32 @@ def test_search_aborts_the_previous_query_without_waiting_for_libraries(page, ap
         entry.press("Enter")
     expect(page).to_have_url(app_url + "/search?q=SMOKE-002")
     expect(page.locator("[data-media-id] h3")).to_have_text("SMOKE-002")
+
+
+def test_search_uses_one_input_and_keeps_the_active_scope(page, app_url):
+    page.goto(app_url + "/search?q=SMOKE-001&library=2", wait_until="domcontentloaded")
+    expect(page.get_by_role("searchbox")).to_have_count(1)
+    expect(page.get_by_text("没有找到与「SMOKE-001」匹配的影片", exact=True)).to_be_visible()
+    entry = page.get_by_role("searchbox")
+    entry.fill("  SMOKE-002  ")
+    entry.press("Enter")
+    expect(page.locator("[data-media-id] h3")).to_have_text("SMOKE-002")
+    assert parse_qs(urlsplit(page.url).query) == {"q": ["SMOKE-002"], "library": ["2"]}
+
+    tab = page.get_by_role("group", name="搜索类型")
+    actor_tab = tab.get_by_role("button", name="演员")
+    actor_tab.click()
+    expect(actor_tab).to_have_attribute("aria-pressed", "true")
+    entry.fill("示例演员")
+    entry.press("Enter")
+    expect(page.get_by_text("没有找到与「示例演员」匹配的演员", exact=True)).to_be_visible()
+    assert parse_qs(urlsplit(page.url).query) == {"tab": ["actors"], "q": ["示例演员"]}
+
+    entry.fill("SMOKE-001")
+    tab.get_by_role("button", name="媒体").click()
+    expect(page.get_by_text("没有找到与「SMOKE-001」匹配的影片", exact=True)).to_be_visible()
+    page.get_by_role("button", name="搜索全部媒体库").click()
+    expect(page.locator("[data-media-id] h3")).to_have_text("SMOKE-001")
 
 
 def test_empty_scan_keeps_favorites_and_progress_until_confirmed(page, tmp_path):
@@ -382,7 +510,7 @@ def test_player_ignores_a_delayed_save_and_resumes_at_the_last_position(page, ap
     with httpx.Client(base_url=app_url, trust_env=False, timeout=5) as api:
         assert api.get(progress_url).raise_for_status().json()["position_sec"] == pytest.approx(28, abs=1)
     page.goto(app_url + "/media/1", wait_until="domcontentloaded")
-    page.get_by_role("button", name="立即播放").click()
+    page.get_by_role("button", name=re.compile(r"^从 00:\d+ 继续$")).click()
     page.wait_for_function("document.querySelector('video')?.currentTime >= 27", timeout=5000)
 
 
@@ -405,6 +533,124 @@ def test_completed_or_dismissed_progress_cannot_be_restored_by_old_writes(app_ur
         assert save(1, 25, session_id=latest) == 25
         api.delete(path).raise_for_status()
         assert save(2, 65, session_id=latest) == 0
+
+
+def test_hiding_and_clearing_continue_watching_have_separate_undos(page, tmp_path):
+    with run_app(tmp_path) as url, httpx.Client(base_url=url, trust_env=False, timeout=5) as api:
+        progress = "/api/media/1/progress"
+        api.put(progress, json={"position_sec": 754, "duration_sec": 3120}).raise_for_status()
+        page.goto(url, wait_until="domcontentloaded")
+        rail = page.get_by_role("region", name="继续观看")
+        card = rail.locator("[data-continue-id='1']")
+
+        def hide():
+            card.hover()
+            card.get_by_role("button", name=re.compile(r"^移出继续观看")).click()
+            expect(rail).to_be_hidden()
+            assert api.get(progress).raise_for_status().json()["position_sec"] == 754
+
+        hide()
+        page.get_by_role("button", name="撤销", exact=True).click()
+        expect(card).to_be_visible()
+        hide()
+        page.reload(wait_until="domcontentloaded")
+        expect_selected_library(page, "Library A", "SMOKE-001")
+        expect(rail).to_be_hidden()
+        assert api.get("/api/media/continue-watching").raise_for_status().json() == []
+        assert api.get("/api/media", params={"in_progress": True}).raise_for_status().json()["total"] == 1
+
+        page.locator("[data-media-id='1'] a").click()
+        resume = page.get_by_role("button", name="从 12:34 继续")
+        expect(resume).to_be_visible()
+        page.get_by_text("管理与刮削", exact=True).click()
+        page.get_by_role("button", name="清除观看记录").click()
+        page.get_by_role("dialog", name="清除观看记录").get_by_role("button", name="清除观看记录").click()
+        expect(page.get_by_role("button", name="立即播放")).to_be_visible()
+        assert api.get(progress).raise_for_status().json()["position_sec"] == 0
+        page.get_by_role("button", name="撤销", exact=True).click()
+        expect(resume).to_be_visible()
+        restored = api.get(progress).raise_for_status().json()
+        assert restored["position_sec"] == 754 and restored["hidden_from_continue_watching"]
+
+
+def test_undo_clear_is_invalid_after_another_viewing_session(tmp_path):
+    with run_app(tmp_path) as url, httpx.Client(base_url=url, trust_env=False, timeout=5) as api:
+        path = "/api/media/1/progress"
+        session = api.post(path + "/session").raise_for_status().json()["session_id"]
+        api.put(path, json={"position_sec": 45, "session_id": session, "sequence": 1}).raise_for_status()
+        api.put(path + "/visibility", json={"hidden": True}).raise_for_status()
+        delayed = api.put(path, json={"position_sec": 50, "session_id": session, "sequence": 2})
+        assert delayed.raise_for_status().json()["hidden_from_continue_watching"]
+
+        resumed = api.post(path + "/session").raise_for_status().json()
+        assert resumed["position_sec"] == 50 and not resumed["hidden_from_continue_watching"]
+        reset = api.post(path + "/reset").raise_for_status().json()
+        delayed = api.put(path, json={"position_sec": 60, "session_id": resumed["session_id"], "sequence": 1})
+        assert delayed.raise_for_status().json()["position_sec"] == 0
+        latest = api.post(path + "/session").raise_for_status().json()
+        assert api.post(path + "/restore", json=reset).status_code == 409
+        save = api.put(path, json={"position_sec": 10, "session_id": latest["session_id"], "sequence": 1})
+        assert save.raise_for_status().json()["position_sec"] == 10
+
+
+def test_settings_leave_guard_keeps_drafts_and_saves_before_logout(page, tmp_path):
+    password = secrets.token_urlsafe(24)
+    with run_app(tmp_path, password) as url:
+        page.goto(url + "/settings", wait_until="domcontentloaded")
+        page.get_by_placeholder("管理员密码").fill(password)
+        page.get_by_role("button", name="进入").click()
+        expect(page).to_have_url(url + "/settings")
+
+        def concurrency_field():
+            page.get_by_role("navigation", name="设置分类").get_by_role("button", name="媒体库").click()
+            return page.get_by_role("spinbutton", name="并发刮削数量")
+
+        field = concurrency_field()
+        original = field.input_value()
+        changed = "4" if original != "4" else "5"
+
+        def edit():
+            field.fill(changed)
+            field.press("Tab")
+            expect(page.get_by_text("有尚未保存的修改", exact=True)).to_be_visible()
+
+        favorites = page.get_by_role("navigation", name="主导航").get_by_role("link", name="收藏")
+        leave = page.get_by_role("dialog", name="有尚未保存的修改")
+        edit()
+        assert not page.evaluate("window.dispatchEvent(new Event('beforeunload', { cancelable: true }))")
+        favorites.click()
+        leave.get_by_role("button", name="继续编辑").click()
+        expect(field).to_have_value(changed)
+
+        def fail_save(route):
+            if route.request.method == "PUT":
+                route.fulfill(status=503, json={"detail": "测试保存失败"})
+            else:
+                route.continue_()
+
+        page.route("**/api/settings", fail_save)
+        favorites.click()
+        leave.get_by_role("button", name="保存并离开").click()
+        expect(page.get_by_text("测试保存失败", exact=True)).to_be_visible()
+        expect(page).to_have_url(url + "/settings")
+        expect(field).to_have_value(changed)
+        page.unroute("**/api/settings", fail_save)
+
+        favorites.click()
+        leave.get_by_role("button", name="放弃修改").click()
+        expect(page).to_have_url(url + "/favorites")
+        page.go_back(wait_until="domcontentloaded")
+        field = concurrency_field()
+        expect(field).to_have_value(original)
+        edit()
+        page.get_by_role("button", name="退出登录").click()
+        leave.get_by_role("button", name="保存并离开").click()
+        expect(page.get_by_role("heading", name="登录")).to_be_visible()
+        assert page.evaluate("localStorage.getItem('tv-token')") is None
+        with httpx.Client(base_url=url, trust_env=False, timeout=5) as api:
+            token = api.post("/api/auth/login", json={"password": password}).raise_for_status().json()["access_token"]
+            saved = api.get("/api/settings", headers={"Authorization": f"Bearer {token}"}).raise_for_status().json()
+        assert saved["task_concurrency"] == int(changed)
 
 
 def test_sidecar_ownership_applies_to_playback_rename_and_delete(tmp_path):
@@ -530,7 +776,10 @@ def test_edits_to_different_fields_are_kept_and_same_field_conflicts(page, app_u
     other = page.context.new_page()
 
     def open_edit(tab):
-        tab.get_by_role("button", name="编辑信息").click()
+        edit = tab.get_by_role("button", name="编辑信息")
+        if not edit.is_visible():
+            tab.get_by_text("管理与刮削", exact=True).click()
+        edit.click()
 
     def save(tab):
         with tab.expect_response(lambda res: res.url.endswith(route) and res.request.method == "PATCH") as result:

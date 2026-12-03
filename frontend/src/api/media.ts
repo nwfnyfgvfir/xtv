@@ -21,6 +21,7 @@ import type {
   PlaybackSession,
   PlayInfo,
   Progress,
+  ProgressReset,
   ProgressUpdate,
   ScanJob,
   ScrapeSource,
@@ -203,7 +204,23 @@ export const startPlaybackSession = (id: number) =>
 export const putProgress = (id: number, body: ProgressUpdate) =>
   client.put<Progress>(`/media/${id}/progress`, body).then((r) => r.data)
 
-export const deleteProgress = (id: number) => client.delete(`/media/${id}/progress`)
+export const setContinueWatchingHidden = (id: number, hidden: boolean) =>
+  client.put(`/media/${id}/progress/visibility`, { hidden })
+
+const latestProgressChange = shallowRef(0)
+export const progressChange = readonly(latestProgressChange)
+
+export const resetProgress = (id: number) =>
+  client.post<ProgressReset>(`/media/${id}/progress/reset`).then((r) => {
+    latestProgressChange.value++
+    return r.data
+  })
+
+export const restoreProgress = (id: number, reset: ProgressReset) =>
+  client.post<Progress>(`/media/${id}/progress/restore`, reset).then((r) => {
+    latestProgressChange.value++
+    return r.data
+  })
 
 export const getSettings = () => client.get<Settings>('/settings').then((r) => r.data)
 

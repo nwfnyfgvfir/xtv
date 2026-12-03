@@ -4,6 +4,7 @@ import Artplayer from 'artplayer'
 import { putProgress, startPlaybackSession } from '@/api/media'
 import type { PlaybackSession, ProgressUpdate, SubtitleTrack } from '@/api/types'
 import { useAuth } from '@/composables/useAuth'
+import { formatTime } from '@/utils/format'
 
 const { authHeader } = useAuth()
 
@@ -122,15 +123,6 @@ function clearGestureCleanups() {
   }
 }
 
-function formatTime(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '00:00'
-  const s = Math.floor(sec % 60)
-  const m = Math.floor(sec / 60) % 60
-  const h = Math.floor(sec / 3600)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
-}
-
 function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n))
 }
@@ -167,7 +159,7 @@ function openPlaybackSession(state: PlayerProgress) {
 async function restore(art: Artplayer, state: PlayerProgress) {
   try {
     const session = await openPlaybackSession(state)
-    if (player !== art || state.sequence || art.currentTime >= 1 || session.position_sec <= 5) return
+    if (player !== art || state.sequence || art.currentTime >= 1 || session.position_sec < 5) return
     art.currentTime = session.position_sec
     state.last = {
       position_sec: session.position_sec,

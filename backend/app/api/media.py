@@ -132,7 +132,7 @@ def list_continue_watching(
         db.query(MediaItem, PlaybackProgress)
         .join(PlaybackProgress, PlaybackProgress.media_id == MediaItem.id)
         .options(joinedload(MediaItem.favorite))
-        .filter(_in_progress_condition())
+        .filter(_in_progress_condition(), PlaybackProgress.hidden_from_continue_watching.is_(False))
     )
     if library_id is not None:
         query = query.filter(MediaItem.library_id == library_id)
@@ -429,7 +429,7 @@ def get_media(
 ) -> MediaDetail:
     item = (
         db.query(MediaItem)
-        .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite))
+        .options(joinedload(MediaItem.actors), joinedload(MediaItem.favorite), joinedload(MediaItem.progress))
         .filter(MediaItem.id == media_id)
         .one_or_none()
     )

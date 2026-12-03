@@ -73,6 +73,7 @@ export interface MediaDetail extends MediaListItem {
   updated_at: string
   actors: Actor[]
   cover_version?: string | null
+  progress?: Progress | null
 }
 
 export interface PaginatedMedia {
@@ -174,7 +175,13 @@ export interface Progress {
   media_id: number
   position_sec: number
   duration_sec?: number | null
+  hidden_from_continue_watching: boolean
   updated_at?: string | null
+}
+
+export interface ProgressReset {
+  undo_token: string
+  progress: Progress
 }
 
 export interface PlaybackSession extends Progress {

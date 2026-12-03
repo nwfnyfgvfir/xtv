@@ -20,7 +20,15 @@ from app.config import get_settings
 from app.db import get_db
 from app.deps import optional_auth, require_auth
 from app.models import MediaItem, PlaybackProgress, PlaybackSession
-from app.schemas import PlayInfo, PlaybackSessionOut, ProgressIn, ProgressOut, SubtitleTrack
+from app.schemas import (
+    ContinueWatchingVisibilityIn,
+    PlayInfo,
+    PlaybackSessionOut,
+    ProgressIn,
+    ProgressOut,
+    ProgressResetOut,
+    SubtitleTrack,
+)
 from app.services.auth import (
     append_stream_signature,
     verify_image_signature,
@@ -30,6 +38,7 @@ from app.services.scanner import resolve_library_path
 from app.services.subtitles import build_subtitle_tracks, mime_for_subtitle, resolve_sidecar_file
 
 router = APIRouter()
+_RESET_SEQUENCE = -1
 
 
 def _local_subtitles(item: MediaItem) -> list[SubtitleTrack]:
@@ -273,20 +282,37 @@ def get_progress(
     return _read_progress(db, media_id)
 
 
+def _replace_playback_session(db: Session, media_id: int, *, sequence: int = 0) -> str:
+    session_id = uuid4().hex
+    values = {"session_id": session_id, "last_sequence": sequence}
+    statement = insert(PlaybackSession).from_select(
+        ["media_id", *values],
+        select(MediaItem.id, *(literal(value) for value in values.values())).where(MediaItem.id == media_id),
+    ).on_conflict_do_update(index_elements=[PlaybackSession.media_id], set_=values)
+    if not db.execute(statement).rowcount:
+        raise HTTPException(404, "media not found")
+    return session_id
+
+
+def _set_continue_watching_visibility(db: Session, media_id: int, *, hidden: bool) -> None:
+    db.execute(
+        update(PlaybackProgress)
+        .where(
+            PlaybackProgress.media_id == media_id,
+            PlaybackProgress.hidden_from_continue_watching.is_(not hidden),
+        )
+        .values(hidden_from_continue_watching=hidden, updated_at=PlaybackProgress.updated_at)
+    )
+
+
 @router.post("/media/{media_id}/progress/session", response_model=PlaybackSessionOut)
 def start_progress_session(
     media_id: int,
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> PlaybackSessionOut:
-    session_id = uuid4().hex
-    values = {"session_id": session_id, "last_sequence": 0}
-    statement = insert(PlaybackSession).from_select(
-        ["media_id", *values],
-        select(MediaItem.id, literal(session_id), literal(0)).where(MediaItem.id == media_id),
-    ).on_conflict_do_update(index_elements=[PlaybackSession.media_id], set_=values)
-    if not db.execute(statement).rowcount:
-        raise HTTPException(404, "media not found")
+    session_id = _replace_playback_session(db, media_id)
+    _set_continue_watching_visibility(db, media_id, hidden=False)
     progress = _read_progress(db, media_id)
     db.commit()
     return PlaybackSessionOut(**progress.model_dump(), session_id=session_id)
@@ -304,6 +330,7 @@ def put_progress(
             update(PlaybackSession).where(
                 PlaybackSession.media_id == media_id,
                 PlaybackSession.session_id == body.session_id,
+                PlaybackSession.last_sequence >= 0,
                 PlaybackSession.last_sequence < body.sequence,
             ).values(last_sequence=body.sequence)
         ).rowcount
@@ -338,10 +365,65 @@ def delete_progress(
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> None:
-    """Clear playback progress from Continue Watching and invalidate the current session."""
+    """Clear playback progress and invalidate the current session."""
     db.execute(delete(PlaybackSession).where(PlaybackSession.media_id == media_id))
     db.execute(delete(PlaybackProgress).where(PlaybackProgress.media_id == media_id))
     db.commit()
+
+
+@router.put("/media/{media_id}/progress/visibility", status_code=204)
+def set_continue_watching_visibility(
+    media_id: int,
+    body: ContinueWatchingVisibilityIn,
+    _: Annotated[dict, Depends(require_auth)],
+    db: Session = Depends(get_db),
+) -> None:
+    _set_continue_watching_visibility(db, media_id, hidden=body.hidden)
+    _require_progress_media(db, media_id)
+    db.commit()
+
+
+@router.post("/media/{media_id}/progress/reset", response_model=ProgressResetOut)
+def reset_progress(
+    media_id: int,
+    _: Annotated[dict, Depends(require_auth)],
+    db: Session = Depends(get_db),
+) -> ProgressResetOut:
+    undo_token = _replace_playback_session(db, media_id, sequence=_RESET_SEQUENCE)
+    progress = _read_progress(db, media_id)
+    db.execute(delete(PlaybackProgress).where(PlaybackProgress.media_id == media_id))
+    db.commit()
+    return ProgressResetOut(undo_token=undo_token, progress=progress)
+
+
+@router.post("/media/{media_id}/progress/restore", response_model=ProgressOut)
+def restore_progress(
+    media_id: int,
+    body: ProgressResetOut,
+    _: Annotated[dict, Depends(require_auth)],
+    db: Session = Depends(get_db),
+) -> ProgressOut:
+    previous = body.progress
+    if previous.media_id != media_id or previous.updated_at is None:
+        raise HTTPException(422, "没有可恢复的观看记录")
+    # The reset token is replaced by any new playback session, reset, or clear.
+    matched = db.execute(
+        delete(PlaybackSession).where(
+            PlaybackSession.media_id == media_id,
+            PlaybackSession.session_id == body.undo_token,
+            PlaybackSession.last_sequence == _RESET_SEQUENCE,
+        )
+    ).rowcount
+    if not matched:
+        raise HTTPException(409, "观看记录已变更，无法撤销清除")
+    restored = db.execute(
+        insert(PlaybackProgress).values(**previous.model_dump())
+        .on_conflict_do_nothing(index_elements=[PlaybackProgress.media_id])
+    ).rowcount
+    if not restored:
+        raise HTTPException(409, "观看记录已变更，无法撤销清除")
+    db.commit()
+    return previous
 
 
 @router.get("/images/backups")

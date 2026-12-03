@@ -7,6 +7,7 @@ import AppPagination from '@/components/AppPagination.vue'
 import ContinueWatchingBar from '@/components/ContinueWatchingBar.vue'
 import DirectoryPickerDialog from '@/components/DirectoryPickerDialog.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
+import ListStatus from '@/components/ListStatus.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import LibraryToolsDialog from '@/components/LibraryToolsDialog.vue'
@@ -19,14 +20,17 @@ import {
   listContinueWatching,
   listLibraries,
   listMedia,
+  progressChange,
   rescrapePendingLibrary,
   scanLibrary,
+  setContinueWatchingHidden,
 } from '@/api/media'
 import type { ContinueWatchingItem, Library, MediaFacets, MediaListItem, MediaSort } from '@/api/types'
 import { usePagedRoute } from '@/composables/usePagedRoute'
 import { getErrorMessage } from '@/utils/errors'
 import { loadMediaSort, MEDIA_SORT_OPTIONS, saveMediaSort } from '@/utils/mediaSort'
 import { DEFAULT_PAGE_SIZE, queryString } from '@/utils/pageQuery'
+import { showUndoMessage } from '@/utils/undoMessage'
 
 type MediaFilter = '' | 'in_progress' | 'unscraped' | 'chinese' | 'favorited'
 
@@ -42,9 +46,16 @@ const sort = ref<MediaSort>(loadMediaSort())
 const filter = ref<MediaFilter>(parseFilter(queryString(route.query, 'filter')))
 const selectedTag = ref<string>(queryString(route.query, 'tag'))
 const selectedStudio = ref<string>(queryString(route.query, 'studio'))
+const showFilters = ref(false)
+const filterCount = computed(() => [filter.value, selectedTag.value, selectedStudio.value].filter(Boolean).length)
+const resultCount = computed(() => `${total.value} ${filterCount.value ? '个结果' : '部影片'}`)
 const PAGE_SIZE = DEFAULT_PAGE_SIZE
 const loading = ref(false)
 const loadingLibraries = ref(true)
+const librariesError = ref('')
+const mediaError = ref('')
+const loadError = computed(() => librariesError.value || mediaError.value)
+const hidingContinueId = ref<number | null>(null)
 const { tasks, libraryRevisions, taskStreamConnected, acceptTask, panelOpen } = useTasks()
 const submittingLibraryId = ref<number | null>(null)
 const libraryTask = computed(() =>
@@ -73,6 +84,7 @@ let softRefreshTimer: number | undefined
 let viewActive = false
 let librariesLoaded = false
 let mediaLoaded = false
+let displayedMediaQuery: string | undefined
 let facetsVersion: string | undefined
 let librariesRequest: AbortController | undefined
 let mediaRequest: AbortController | undefined
@@ -108,6 +120,8 @@ watch(currentLibraryId, (id) => {
   mediaRequest = undefined
   detailsRequest = undefined
   mediaLoaded = false
+  displayedMediaQuery = undefined
+  mediaError.value = ''
   loading.value = id != null
   items.value = []
   total.value = 0
@@ -186,6 +200,7 @@ async function loadLibraries() {
   const controller = new AbortController()
   librariesRequest = controller
   loadingLibraries.value = !librariesLoaded
+  librariesError.value = ''
   try {
     const result = await listLibraries(controller.signal)
     if (controller.signal.aborted || !canLoad()) return
@@ -197,7 +212,10 @@ async function loadLibraries() {
     librariesLoaded = true
     return previousVersion !== libraryContentVersion()
   } catch (error) {
-    if (!controller.signal.aborted) throw error
+    if (!controller.signal.aborted && canLoad()) {
+      librariesError.value = getErrorMessage(error, '请稍后重试')
+      if (!mediaRequest) loading.value = false
+    }
   } finally {
     if (librariesRequest === controller) {
       librariesRequest = undefined
@@ -217,18 +235,26 @@ async function loadMedia(quiet = false) {
     return
   }
 
+  const params = mediaListParams()
+  const queryKey = JSON.stringify(params)
   const controller = new AbortController()
   mediaRequest = controller
+  mediaError.value = ''
+  if (displayedMediaQuery !== queryKey) {
+    items.value = []
+    total.value = 0
+  }
   loading.value = !quiet || items.value.length === 0
   try {
-    const data = await listMedia(mediaListParams(), controller.signal)
+    const data = await listMedia(params, controller.signal)
     if (controller.signal.aborted || !canLoad() || currentLibraryId.value !== libraryId) return
     items.value = data.items
     total.value = data.total
     mediaLoaded = true
+    displayedMediaQuery = queryKey
   } catch (error) {
-    if (!controller.signal.aborted && canLoad() && !quiet) {
-      ElMessage.error(getErrorMessage(error, '加载媒体失败'))
+    if (!controller.signal.aborted && canLoad()) {
+      mediaError.value = getErrorMessage(error, '请稍后重试')
     }
   } finally {
     if (mediaRequest === controller) {
@@ -238,21 +264,18 @@ async function loadMedia(quiet = false) {
   }
 }
 
-async function refreshLibrary({ force = false, reportError = false } = {}) {
+async function refreshLibrary({ force = false, quiet = true } = {}) {
   if (!canLoad()) return
-  try {
-    const contentChanged = await loadLibraries()
-    if (contentChanged === undefined) return
-    if (force || contentChanged || (!mediaLoaded && !mediaRequest)) {
-      void loadMedia(!reportError)
-    }
-    void loadContinueAndFacets(force)
-  } catch (error) {
-    if (!mediaRequest) loading.value = false
-    if (reportError && canLoad()) {
-      ElMessage.error(getErrorMessage(error, '加载失败，请确认后端已启动并已登录'))
-    }
+  const contentChanged = await loadLibraries()
+  if (contentChanged === undefined) return
+  if (force || contentChanged || (!mediaLoaded && !mediaRequest)) {
+    void loadMedia(quiet)
   }
+  void loadContinueAndFacets(force)
+}
+
+function retryLibrary() {
+  void refreshLibrary({ force: true, quiet: false })
 }
 
 function onVisibilityChange() {
@@ -314,10 +337,31 @@ function onStudioChange(next: string | undefined) {
   void loadMedia()
 }
 
-function onContinueDismissed(mediaId: number) {
-  continueItems.value = continueItems.value.filter((it) => it.id !== mediaId)
-  if (detailsRequest) void loadContinueAndFacets()
-  if (filter.value === 'in_progress') void loadMedia(true)
+function clearFilters() {
+  filter.value = ''
+  selectedTag.value = ''
+  selectedStudio.value = ''
+  showFilters.value = false
+  replaceQuery(currentFilterQuery(), 1)
+  void loadMedia()
+}
+
+async function hideContinueItem(mediaId: number) {
+  if (hidingContinueId.value !== null) return
+  hidingContinueId.value = mediaId
+  try {
+    await setContinueWatchingHidden(mediaId, true)
+    continueItems.value = continueItems.value.filter((item) => item.id !== mediaId)
+    void loadContinueAndFacets()
+    showUndoMessage('已移出继续观看，观看进度已保留', async () => {
+      await setContinueWatchingHidden(mediaId, false)
+      await loadContinueAndFacets()
+    })
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '无法移出继续观看'))
+  } finally {
+    hidingContinueId.value = null
+  }
 }
 
 function onPageChange(p: number) {
@@ -345,8 +389,8 @@ async function onCreate() {
     })
     showCreate.value = false
     ElMessage.success('媒体库已创建')
-    await loadLibraries()
-    if (canLoad()) selectLibrary(lib.id)
+    const refreshed = await loadLibraries()
+    if (refreshed !== undefined && canLoad()) selectLibrary(lib.id)
   } catch (e: unknown) {
     ElMessage.error(getErrorMessage(e, '创建失败'))
   }
@@ -399,7 +443,7 @@ async function onDelete(lib: Library) {
     await deleteLibrary(lib.id)
     ElMessage.success('已删除')
     if (currentLibraryId.value === lib.id) currentLibraryId.value = null
-    await refreshLibrary({ force: true, reportError: true })
+    await refreshLibrary({ force: true, quiet: false })
   } catch (e: unknown) {
     ElMessage.error(getErrorMessage(e, '删除失败'))
   }
@@ -453,7 +497,7 @@ watch(() => route.query, () => {
   const queryChanged = syncSelectionFromRoute()
   const libraryChanged = previousId !== currentLibraryId.value
   if (libraryChanged && !currentLibrary.value) {
-    void refreshLibrary({ force: true, reportError: true })
+    retryLibrary()
     return
   }
   if (queryChanged || libraryChanged) void loadMedia()
@@ -462,6 +506,12 @@ watch(() => route.query, () => {
 
 watch(taskStreamConnected, () => {
   if (canLoad()) startSoftRefresh()
+})
+
+watch(progressChange, () => {
+  if (!canLoad()) return
+  void loadContinueAndFacets()
+  if (filter.value === 'in_progress') void loadMedia(true)
 })
 
 function onLibraryOrderSaved(result: Library[]) {
@@ -475,12 +525,13 @@ function activate() {
   syncSelectionFromRoute()
   document.addEventListener('visibilitychange', onVisibilityChange)
   startSoftRefresh()
-  void refreshLibrary({ force: true, reportError: !librariesLoaded })
+  void refreshLibrary({ force: true, quiet: librariesLoaded })
 }
 
 function deactivate() {
   if (!viewActive) return
   viewActive = false
+  showFilters.value = false
   window.clearInterval(softRefreshTimer)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   librariesRequest?.abort()
@@ -496,16 +547,12 @@ onBeforeUnmount(deactivate)
 
 <template>
   <div class="page library-page">
-    <header class="page-header">
+    <header class="page-header library-header">
       <div>
-        <p class="page-kicker">私人媒体空间</p>
         <h1 class="page-title">媒体库</h1>
-        <p class="page-description">
-          {{ currentLibrary?.name || '你的收藏' }}<span class="description-dot">·</span
-          ><span class="num">{{ total }}</span> 部影片
-        </p>
+        <p v-if="currentLibrary && !loading && !loadError" class="page-description">{{ resultCount }}</p>
       </div>
-      <el-button class="add-lib-btn" type="primary" @click="showCreate = true"
+      <el-button v-if="libraries.length" class="add-lib-btn" type="primary" @click="showCreate = true"
         ><AppIcon name="plus" :size="17" />添加媒体库</el-button
       >
     </header>
@@ -568,120 +615,136 @@ onBeforeUnmount(deactivate)
     <ContinueWatchingBar
       v-if="showContinueBar"
       :items="continueItems"
-      @dismissed="onContinueDismissed"
+      :hiding-id="hidingContinueId"
+      @hide="hideContinueItem"
       @view-all="onFilterChange('in_progress')"
     />
 
     <div v-if="currentLibrary" class="library-controls">
-      <div class="filter-chips" role="group" aria-label="列表筛选">
-        <button
-          type="button"
-          class="chip"
-          :class="{ on: filter === '' }"
-          :aria-pressed="filter === ''"
-          @click="onFilterChange('')"
+      <div class="library-browse">
+        <span v-if="!loading && !loadError" class="result-count">{{ resultCount }}</span>
+        <el-button
+          class="filter-toggle"
+          :class="{ 'has-filters': filterCount > 0 }"
+          :aria-expanded="showFilters"
+          aria-controls="library-filter-options"
+          @click="showFilters = !showFilters"
         >
-          全部影片
-        </button>
-        <button
-          type="button"
-          class="chip"
-          :class="{ on: filter === 'in_progress' }"
-          :aria-pressed="filter === 'in_progress'"
-          @click="onFilterChange('in_progress')"
-        >
-          <AppIcon name="clock" :size="13" />观看中
-        </button>
-        <button
-          type="button"
-          class="chip"
-          :class="{ on: filter === 'unscraped' }"
-          :aria-pressed="filter === 'unscraped'"
-          @click="onFilterChange('unscraped')"
-        >
-          未刮削
-        </button>
-        <button
-          type="button"
-          class="chip"
-          :class="{ on: filter === 'chinese' }"
-          :aria-pressed="filter === 'chinese'"
-          @click="onFilterChange('chinese')"
-        >
-          中字
-        </button>
-        <button
-          type="button"
-          class="chip"
-          :class="{ on: filter === 'favorited' }"
-          :aria-pressed="filter === 'favorited'"
-          @click="onFilterChange('favorited')"
-        >
-          <AppIcon name="heart" :size="13" />已收藏
-        </button>
-      </div>
-
-      <div class="facet-controls">
-        <el-select
-          v-if="facets.tags.length || selectedTag"
-          class="facet-select"
-          :model-value="selectedTag || undefined"
-          clearable
-          filterable
-          placeholder="按标签筛选"
-          aria-label="按标签筛选"
-          @change="onTagChange"
-        >
-          <el-option
-            v-for="t in facets.tags"
-            :key="t"
-            :label="t"
-            :value="t"
-          />
-        </el-select>
-        <el-select
-          v-if="facets.studios.length || selectedStudio"
-          class="facet-select"
-          :model-value="selectedStudio || undefined"
-          clearable
-          filterable
-          placeholder="按片商筛选"
-          aria-label="按片商筛选"
-          @change="onStudioChange"
-        >
-          <el-option
-            v-for="s in facets.studios"
-            :key="s"
-            :label="s"
-            :value="s"
-          />
-        </el-select>
-        <el-dropdown class="mobile-library-menu" trigger="click" @command="onMoreCommand">
-          <el-button aria-label="媒体库操作"><AppIcon name="settings" :size="15" />库操作</el-button>
-          <template #dropdown
-            ><el-dropdown-menu
-              ><el-dropdown-item :disabled="scanningId != null" command="scan"
-                >扫描目录</el-dropdown-item
-              ><el-dropdown-item :disabled="scanningId != null" command="rescrape"
-                >补全未刮削影片</el-dropdown-item
-              ><el-dropdown-item command="tools">扫描设置</el-dropdown-item
-              ><el-dropdown-item divided command="delete"
-                ><span class="danger-text">删除媒体库</span></el-dropdown-item
-              ></el-dropdown-menu
-            ></template
-          >
+          <AppIcon name="settings" :size="15" />
+          筛选与排序<span v-if="filterCount" class="filter-count">{{ filterCount }}</span>
+        </el-button>
+        <el-dropdown trigger="click" @command="onMoreCommand">
+          <el-button class="library-more" aria-label="媒体库操作" title="媒体库操作">
+            <AppIcon name="dots" :size="18" />
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item :disabled="scanningId != null" command="scan">扫描目录</el-dropdown-item>
+              <el-dropdown-item :disabled="scanningId != null" command="rescrape">补全未刮削影片</el-dropdown-item>
+              <el-dropdown-item command="tools">扫描设置</el-dropdown-item>
+              <el-dropdown-item divided command="delete">
+                <span class="danger-text">删除媒体库</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
         </el-dropdown>
-        <el-select
-          class="sort-select"
-          :model-value="sort"
-          aria-label="影片排序"
-          @change="onSortChange"
-          ><el-option
-            v-for="opt in MEDIA_SORT_OPTIONS"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-        /></el-select>
+      </div>
+      <div id="library-filter-options" class="filter-options" :class="{ expanded: showFilters }">
+        <div class="filter-chips" role="group" aria-label="列表筛选">
+          <button
+            type="button"
+            class="chip"
+            :class="{ on: filter === '' }"
+            :aria-pressed="filter === ''"
+            @click="onFilterChange('')"
+          >
+            全部影片
+          </button>
+          <button
+            type="button"
+            class="chip"
+            :class="{ on: filter === 'in_progress' }"
+            :aria-pressed="filter === 'in_progress'"
+            @click="onFilterChange('in_progress')"
+          >
+            <AppIcon name="clock" :size="13" />观看中
+          </button>
+          <button
+            type="button"
+            class="chip"
+            :class="{ on: filter === 'unscraped' }"
+            :aria-pressed="filter === 'unscraped'"
+            @click="onFilterChange('unscraped')"
+          >
+            未刮削
+          </button>
+          <button
+            type="button"
+            class="chip"
+            :class="{ on: filter === 'chinese' }"
+            :aria-pressed="filter === 'chinese'"
+            @click="onFilterChange('chinese')"
+          >
+            中字
+          </button>
+          <button
+            type="button"
+            class="chip"
+            :class="{ on: filter === 'favorited' }"
+            :aria-pressed="filter === 'favorited'"
+            @click="onFilterChange('favorited')"
+          >
+            <AppIcon name="heart" :size="13" />已收藏
+          </button>
+        </div>
+
+        <div class="facet-controls">
+          <el-select
+            v-if="facets.tags.length || selectedTag"
+            class="facet-select"
+            :model-value="selectedTag || undefined"
+            clearable
+            filterable
+            placeholder="按标签筛选"
+            aria-label="按标签筛选"
+            @change="onTagChange"
+          >
+            <el-option
+              v-for="t in facets.tags"
+              :key="t"
+              :label="t"
+              :value="t"
+            />
+          </el-select>
+          <el-select
+            v-if="facets.studios.length || selectedStudio"
+            class="facet-select"
+            :model-value="selectedStudio || undefined"
+            clearable
+            filterable
+            placeholder="按片商筛选"
+            aria-label="按片商筛选"
+            @change="onStudioChange"
+          >
+            <el-option
+              v-for="s in facets.studios"
+              :key="s"
+              :label="s"
+              :value="s"
+            />
+          </el-select>
+          <el-select
+            class="sort-select"
+            :model-value="sort"
+            aria-label="影片排序"
+            @change="onSortChange"
+            ><el-option
+              v-for="opt in MEDIA_SORT_OPTIONS"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+          /></el-select>
+        </div>
       </div>
     </div>
 
@@ -689,19 +752,36 @@ onBeforeUnmount(deactivate)
     <el-dialog v-model="showLibraryOrder" title="媒体库排序" width="min(560px, 94vw)">
       <LibraryOrderList v-if="showLibraryOrder" @saved="onLibraryOrderSaved" />
     </el-dialog>
-    <SkeletonGrid v-if="(loadingLibraries || loading) && !items.length" />
-    <MediaGrid
-      v-else
-      :items="items"
-      :empty-title="libraries.length ? '这里还没有影片' : '从一个媒体库开始'"
-      :empty-hint="
-        libraries.length
-          ? '扫描当前目录，或调整筛选条件查看影片'
-          : '添加媒体目录，扫描后即可浏览、筛选和播放影片'
-      "
-      @refreshed="onItemRefreshed"
-    />
-    <AppPagination :total="total" :page="page" :page-size="PAGE_SIZE" @update:page="onPageChange" />
+    <section aria-label="影片列表" :aria-busy="loadingLibraries || loading">
+      <ListStatus
+        v-if="loadError"
+        :title="librariesError ? '无法加载媒体库' : '无法加载影片'"
+        :hint="loadError"
+        :compact="items.length > 0"
+        error
+      >
+        <el-button @click="retryLibrary">重新加载</el-button>
+      </ListStatus>
+      <MediaGrid v-if="items.length" :items="items" @refreshed="onItemRefreshed" />
+      <SkeletonGrid v-else-if="(loadingLibraries || loading) && !loadError" />
+      <template v-else-if="!loadError">
+        <ListStatus v-if="!currentLibrary" title="还没有媒体库" hint="添加媒体目录后即可扫描影片。">
+          <el-button type="primary" @click="showCreate = true">添加媒体库</el-button>
+        </ListStatus>
+        <ListStatus v-else-if="total && page > 1" title="这一页没有影片">
+          <el-button @click="onPageChange(1)">返回第一页</el-button>
+        </ListStatus>
+        <ListStatus v-else-if="filterCount" title="没有符合筛选条件的影片">
+          <el-button @click="clearFilters">清除筛选</el-button>
+        </ListStatus>
+        <ListStatus v-else title="这里还没有影片" hint="扫描当前目录，导入本地视频和 STRM 直链。">
+          <el-button :loading="scanningId === currentLibrary.id" :disabled="scanningId !== null" @click="onScan(currentLibrary)">
+            扫描目录
+          </el-button>
+        </ListStatus>
+      </template>
+      <AppPagination :total="total" :page="page" :page-size="PAGE_SIZE" @update:page="onPageChange" />
+    </section>
 
     <el-dialog
       v-model="showCreate"
@@ -756,19 +836,18 @@ onBeforeUnmount(deactivate)
   font-size: 12px;
   line-height: 1.7;
 }
-.description-dot {
-  margin: 0 10px;
-  color: var(--faint);
-}
 .add-lib-btn {
   flex-shrink: 0;
+}
+.library-header {
+  margin-bottom: 26px;
 }
 .lib-tabs {
   display: flex;
   gap: 26px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border-subtle);
-  margin-bottom: 23px;
+  margin-bottom: 16px;
 }
 .lib-tab {
   position: relative;
@@ -821,7 +900,7 @@ onBeforeUnmount(deactivate)
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 .library-location {
   min-width: 0;
@@ -854,11 +933,17 @@ onBeforeUnmount(deactivate)
   padding: 0 10px;
 }
 .library-controls {
+  margin-bottom: 22px;
+}
+.library-browse {
+  display: none;
+}
+.filter-options {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
-  margin-bottom: 26px;
 }
 .filter-chips {
   display: flex;
@@ -895,6 +980,7 @@ onBeforeUnmount(deactivate)
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  margin-left: auto;
   gap: 10px;
 }
 .facet-select {
@@ -904,9 +990,6 @@ onBeforeUnmount(deactivate)
 .sort-select {
   width: 166px;
   flex-shrink: 0;
-}
-.mobile-library-menu {
-  display: none;
 }
 .sort-select :deep(.el-select__wrapper) {
   background: transparent !important;
@@ -947,59 +1030,133 @@ onBeforeUnmount(deactivate)
     display: none;
   }
 }
+@media (min-width: 641px) and (max-width: 1100px) {
+  .chip {
+    padding-inline: 9px;
+  }
+  .facet-select {
+    width: 120px;
+  }
+  .sort-select {
+    width: 142px;
+  }
+}
 @media (max-width: 640px) {
+  .library-page {
+    padding-top: 16px;
+  }
+  .library-header {
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .library-header .page-description {
+    display: none;
+  }
   .lib-tabs {
-    gap: 22px;
-    margin-bottom: 18px;
+    gap: 18px;
+    margin-bottom: 12px;
+  }
+  .lib-tab {
+    min-height: 44px;
+    padding-top: 8px;
+    padding-bottom: 8px;
   }
   .lib-toolbar {
     display: none;
   }
-  .library-location > span:first-of-type {
-    max-width: none;
-  }
-  .actions {
-    width: 100%;
-  }
-  .actions > .el-button {
-    flex: 1;
-    height: 42px;
-  }
-  .actions :deep(.library-more) {
-    height: 42px;
-  }
   .library-controls {
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 20px;
+    margin-bottom: 14px;
+  }
+  .library-browse {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .result-count {
+    min-width: 0;
+    color: var(--muted);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .filter-toggle.el-button {
+    margin-left: auto;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+  .filter-toggle.has-filters {
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .filter-count {
+    padding: 3px 5px;
+    border-radius: var(--radius-xs);
+    background: var(--accent-soft);
+    font-variant-numeric: tabular-nums;
+  }
+  .library-browse .library-more {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .filter-options {
+    display: none;
+    margin-top: 8px;
+    padding: 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--bg-elevated);
+  }
+  .filter-options.expanded {
+    display: grid;
+    gap: 8px;
   }
   .filter-chips {
-    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    padding: 0;
   }
   .chip {
-    flex: 1;
-    padding-left: 9px;
-    padding-right: 9px;
+    padding-inline: 1px;
     min-height: 44px;
+  }
+  .chip .app-icon {
+    display: none;
+  }
+  .facet-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-left: 0;
+    gap: 8px;
+  }
+  .facet-select,
+  .sort-select {
+    width: 100%;
   }
   .sort-select {
-    width: 150px;
-    margin-left: auto;
+    grid-column: 1 / -1;
   }
-  .mobile-library-menu {
-    display: inline-flex;
-  }
-  .mobile-library-menu :deep(.el-button) {
-    height: 44px;
-    font-size: 11px;
-  }
-  .sort-select :deep(.el-select__wrapper) {
+  .facet-controls :deep(.el-select__wrapper) {
     min-height: 44px;
+  }
+  .sort-select :deep(.el-select__placeholder) {
+    text-align: left;
   }
   .add-lib-btn {
     padding-left: 12px;
     padding-right: 12px;
     height: 44px;
+  }
+}
+@media (max-width: 640px) and (max-height: 620px) {
+  .library-page {
+    padding-top: 8px;
+  }
+  .library-header,
+  .lib-tabs {
+    margin-bottom: 6px;
+  }
+  .library-controls {
+    margin-bottom: 8px;
   }
 }
 </style>

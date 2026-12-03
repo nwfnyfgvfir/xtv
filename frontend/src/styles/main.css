@@ -1013,6 +1013,27 @@ code {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+.undo-message {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.undo-message button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.undo-message button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
 .page-kicker {
   margin: 0 0 7px;
   color: var(--faint);

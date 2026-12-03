@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -212,6 +213,7 @@ class PlaybackProgress(Base):
     media_id: Mapped[int] = mapped_column(ForeignKey("media_items.id", ondelete="CASCADE"), unique=True, nullable=False)
     position_sec: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hidden_from_continue_watching: Mapped[bool] = mapped_column(Boolean, server_default=false())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     media: Mapped[MediaItem] = relationship(back_populates="progress")

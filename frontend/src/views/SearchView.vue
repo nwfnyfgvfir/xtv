@@ -3,9 +3,10 @@ defineOptions({ name: 'SearchView' })
 
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import AppPagination from '@/components/AppPagination.vue'
+import AppIcon from '@/components/AppIcon.vue'
 import ActorCard from '@/components/ActorCard.vue'
+import ListStatus from '@/components/ListStatus.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import { listActors, listLibraries, listMedia } from '@/api/media'
@@ -30,6 +31,13 @@ const total = ref(0)
 const sort = ref<MediaSort>(loadMediaSort())
 const loading = ref(false)
 const searched = ref(false)
+const searchError = ref('')
+const submittedQuery = computed(() => queryString(route.query, 'q').trim())
+const scopedSearch = computed(() => tab.value === 'media' && Boolean(queryString(route.query, 'library')))
+const emptyTitle = computed(() => {
+  const kind = tab.value === 'actors' ? '演员' : '影片'
+  return submittedQuery.value ? `没有找到与「${submittedQuery.value}」匹配的${kind}` : `暂无${kind}`
+})
 const PAGE_SIZE = DEFAULT_PAGE_SIZE
 let viewActive = false
 let syncedPath: string | undefined
@@ -46,7 +54,7 @@ async function submitSearch(nextTab: SearchTab = tab.value) {
   const result = await replaceQuery(
     {
       tab: nextTab === 'media' ? undefined : nextTab,
-      q: q.value || undefined,
+      q: q.value.trim() || undefined,
       library: nextTab === 'media' && libraryId.value ? String(libraryId.value) : undefined,
     },
     1,
@@ -64,9 +72,10 @@ async function runSearch() {
   const { signal } = controller
   const path = route.fullPath
   const isCurrent = () => !signal.aborted && canSearch() && route.fullPath === path
-  const params = { q: queryString(route.query, 'q') || undefined, page: page.value, page_size: PAGE_SIZE }
+  const params = { q: submittedQuery.value || undefined, page: page.value, page_size: PAGE_SIZE }
   loading.value = true
   searched.value = true
+  searchError.value = ''
   items.value = []
   actorItems.value = []
   total.value = 0
@@ -87,7 +96,7 @@ async function runSearch() {
       total.value = data.total
     }
   } catch (e: unknown) {
-    if (isCurrent()) ElMessage.error(getErrorMessage(e, '搜索失败'))
+    if (isCurrent()) searchError.value = getErrorMessage(e, '请稍后重试')
   } finally {
     if (searchRequest === controller) {
       searchRequest = undefined
@@ -101,6 +110,11 @@ function onTabChange(next: SearchTab) {
 }
 
 function onSearch() {
+  void submitSearch()
+}
+
+function searchAllLibraries() {
+  libraryId.value = null
   void submitSearch()
 }
 
@@ -132,7 +146,7 @@ function syncFromRoute() {
   if (!canSearch() || syncedPath === route.fullPath) return
   syncedPath = route.fullPath
   q.value = queryString(route.query, 'q')
-  libraryId.value = Number(queryString(route.query, 'library')) || null
+  if (tab.value === 'media') libraryId.value = Number(queryString(route.query, 'library')) || null
   syncPageFromRoute()
   if (searched.value || q.value || libraryId.value || route.query.page || tab.value === 'actors') {
     void runSearch()
@@ -187,89 +201,79 @@ watch(
 </script>
 
 <template>
-  <div class="page">
+  <div class="page search-page">
     <h1 class="page-title">搜索</h1>
-    <p class="muted intro">
-      {{ tab === 'actors' ? '按演员名查找本地已刮削演员' : '按番号、标题或文件名查找；可限定媒体库' }}
-    </p>
 
-    <div class="tabs">
-      <button type="button" class="tab" :class="{ on: tab === 'media' }" @click="onTabChange('media')">
+    <div class="tabs" role="group" aria-label="搜索类型">
+      <button
+        type="button"
+        class="tab"
+        :class="{ on: tab === 'media' }"
+        :aria-pressed="tab === 'media'"
+        @click="onTabChange('media')"
+      >
         媒体
       </button>
       <button
         type="button"
         class="tab"
         :class="{ on: tab === 'actors' }"
+        :aria-pressed="tab === 'actors'"
         @click="onTabChange('actors')"
       >
         演员
       </button>
     </div>
 
-    <div class="bar">
-      <el-select
-        v-if="tab === 'media'"
-        v-model="libraryId"
-        clearable
-        placeholder="全部媒体库"
-        style="width: 180px"
-      >
-        <el-option
-          v-for="lib in libraries"
-          :key="lib.id"
-          :label="lib.name"
-          :value="lib.id"
+    <form class="search-form" role="search" @submit.prevent="onSearch">
+      <div class="search-entry">
+        <AppIcon name="search" :size="18" />
+        <input
+          v-model="q"
+          type="search"
+          enterkeyhint="search"
+          :aria-label="tab === 'actors' ? '搜索演员' : '搜索影片'"
+          :placeholder="tab === 'actors' ? '演员名' : '番号 / 标题 / 文件名'"
         />
-      </el-select>
-      <el-select
-        v-if="tab === 'media'"
-        :model-value="sort"
-        style="width: 168px"
-        @change="onSortChange"
-      >
-        <el-option
-          v-for="opt in MEDIA_SORT_OPTIONS"
-          :key="opt.value"
-          :label="opt.label"
-          :value="opt.value"
-        />
-      </el-select>
-      <el-input
-        v-model="q"
-        :placeholder="tab === 'actors' ? '演员名' : '番号 / 标题 / 文件名'"
-        clearable
-        @keyup.enter="onSearch"
-      />
-      <el-button type="primary" :loading="loading" @click="onSearch">搜索</el-button>
-    </div>
-
-    <template v-if="tab === 'media'">
-      <SkeletonGrid v-if="loading && !items.length" :count="8" />
-      <template v-else-if="searched || items.length">
-        <MediaGrid :items="items" @refreshed="onMediaRefreshed" />
-        <AppPagination
-          :total="total"
-          :page="page"
-          :page-size="PAGE_SIZE"
-          @update:page="onPageChange"
-        />
-      </template>
-      <p v-else class="muted tip">输入关键词后回车或点击搜索</p>
-    </template>
-
-    <template v-else>
-      <SkeletonGrid v-if="loading && !actorItems.length" variant="actor" :count="8" />
-      <template v-else-if="searched || actorItems.length">
-        <div v-if="actorItems.length" class="actor-grid">
-          <ActorCard
-            v-for="a in actorItems"
-            :key="a.id"
-            :actor="a"
-            @refreshed="onActorRefreshed"
+      </div>
+      <el-button class="submit-search" type="primary" native-type="submit">搜索</el-button>
+      <div v-if="tab === 'media'" class="search-options">
+        <el-select
+          v-model="libraryId"
+          clearable
+          placeholder="全部媒体库"
+          aria-label="搜索媒体库范围"
+        >
+          <el-option v-for="lib in libraries" :key="lib.id" :label="lib.name" :value="lib.id" />
+        </el-select>
+        <el-select :model-value="sort" aria-label="搜索结果排序" @change="onSortChange">
+          <el-option
+            v-for="opt in MEDIA_SORT_OPTIONS"
+            :key="opt.value"
+            :label="opt.label"
+            :value="opt.value"
           />
+        </el-select>
+      </div>
+    </form>
+
+    <section v-if="searched" aria-label="搜索结果" :aria-busy="loading">
+      <SkeletonGrid v-if="loading" :variant="tab === 'actors' ? 'actor' : 'media'" :count="8" />
+      <ListStatus v-else-if="searchError" title="搜索失败" :hint="searchError" error>
+        <el-button @click="runSearch">重新加载</el-button>
+      </ListStatus>
+      <ListStatus v-else-if="total && page > 1 && !items.length && !actorItems.length" title="这一页没有搜索结果">
+        <el-button @click="onPageChange(1)">返回第一页</el-button>
+      </ListStatus>
+      <ListStatus v-else-if="!items.length && !actorItems.length" :title="emptyTitle">
+        <el-button v-if="scopedSearch" @click="searchAllLibraries">搜索全部媒体库</el-button>
+      </ListStatus>
+      <template v-else>
+        <p class="result-count" role="status">{{ total }} 个结果</p>
+        <MediaGrid v-if="tab === 'media'" :items="items" @refreshed="onMediaRefreshed" />
+        <div v-else class="actor-grid">
+          <ActorCard v-for="actor in actorItems" :key="actor.id" :actor="actor" @refreshed="onActorRefreshed" />
         </div>
-        <el-empty v-else :description="q ? '未找到匹配演员' : '暂无演员，请先刮削媒体'" />
         <AppPagination
           :total="total"
           :page="page"
@@ -277,18 +281,13 @@ watch(
           @update:page="onPageChange"
         />
       </template>
-      <p v-else class="muted tip">输入演员名后回车或点击搜索</p>
-    </template>
+    </section>
   </div>
 </template>
 
 <style scoped>
 .page-title {
-  margin-bottom: var(--space-2);
-}
-.intro {
-  margin: 0 0 var(--space-5);
-  font-size: var(--text-sm);
+  margin-bottom: var(--space-4);
 }
 .tabs {
   display: inline-flex;
@@ -308,7 +307,7 @@ watch(
   cursor: pointer;
   font-size: var(--text-sm);
   font-weight: 500;
-  min-height: 34px;
+  min-height: 44px;
   transition:
     color var(--dur-2) var(--ease-out),
     background-color var(--dur-2) var(--ease-out);
@@ -321,51 +320,73 @@ watch(
   color: var(--accent);
   font-weight: 600;
 }
-.bar {
+.search-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  max-width: 660px;
+  margin-bottom: var(--space-5);
+}
+.search-entry {
   display: flex;
-  gap: var(--space-3);
-  margin-bottom: var(--space-6);
-  max-width: 760px;
-  flex-wrap: wrap;
   align-items: center;
-}
-.bar :deep(.el-select),
-.bar :deep(.el-input) {
+  gap: 10px;
   min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--muted);
 }
-/* Without a flex basis the input takes EP's width:100% and wraps onto its own
-   row, leaving the search bar three lines tall. */
-.bar :deep(.el-input) {
-  flex: 1 1 220px;
+.search-entry:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.search-entry input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-base);
+}
+.search-entry input:focus-visible {
+  outline: none;
+}
+.search-entry input::placeholder {
+  color: var(--faint);
+}
+.submit-search.el-button {
+  min-height: 44px;
+}
+.search-options {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 174px));
+  gap: 10px;
+}
+.search-options :deep(.el-select__wrapper) {
+  min-height: 44px;
+}
+.result-count {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 .actor-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: var(--space-6) var(--space-4);
 }
-.tip {
-  margin-top: var(--space-8);
-  font-size: var(--text-sm);
-}
 @media (max-width: 640px) {
-  .bar {
-    max-width: none;
-  }
-  .bar :deep(.el-select) {
-    flex: 1 1 calc(50% - 5px);
-    width: auto !important;
-    min-width: 0;
-  }
-  .bar :deep(.el-input) {
-    flex: 1 1 100%;
-  }
-  .bar :deep(.el-input__wrapper) {
-    min-height: 40px;
+  .search-entry input {
     font-size: 16px;
   }
-  .bar .el-button {
-    flex: 1 1 auto;
-    min-height: 40px;
+  .search-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .actor-grid {
     grid-template-columns: repeat(3, 1fr);

@@ -6,12 +6,13 @@ import TaskPanel from '@/components/TaskPanel.vue'
 import { refreshTasks, startTaskPolling, stopTaskPolling, useTasks } from '@/composables/useTasks'
 import { setupAuthInterceptor, useAuth } from '@/composables/useAuth'
 import { useTheme } from '@/composables/useTheme'
+import { logoutToLogin } from '@/router'
 import { APP_VERSION } from '@/utils/version'
 
 const route = useRoute()
 const router = useRouter()
 const { theme, toggle } = useTheme()
-const { authEnabled, isAuthenticated, logout, ready } = useAuth()
+const { authEnabled, isAuthenticated, ready } = useAuth()
 const { activeTasks, panelOpen } = useTasks()
 const navigating = ref(false)
 const searchQuery = ref(typeof route.query.q === 'string' ? route.query.q : '')
@@ -78,10 +79,6 @@ function onSearch() {
   const q = searchQuery.value.trim()
   router.push({ name: 'search', query: q ? { q } : {} })
 }
-function onLogout() {
-  logout()
-  router.push({ name: 'login' })
-}
 </script>
 
 <template>
@@ -126,14 +123,14 @@ function onLogout() {
     </aside>
 
     <div class="app-content">
-      <header v-if="showChrome" class="topbar">
+      <header v-if="showChrome" class="topbar" :class="{ 'on-search': route.name === 'search' }">
         <router-link to="/" class="mobile-brand" aria-label="媒体库首页"
           >tv<span>·</span></router-link
         >
         <div class="breadcrumb">
           <span>我的空间</span><AppIcon name="chevron" :size="13" /><span>{{ pageLabel }}</span>
         </div>
-        <form class="global-search" role="search" @submit.prevent="onSearch">
+        <form v-if="route.name !== 'search'" class="global-search" role="search" @submit.prevent="onSearch">
           <AppIcon name="search" :size="18" />
           <input
             v-model="searchQuery"
@@ -172,7 +169,7 @@ function onLogout() {
             type="button"
             aria-label="退出登录"
             title="退出登录"
-            @click="onLogout"
+            @click="logoutToLogin"
           >
             <AppIcon name="logout" :size="19" />
           </button>
@@ -390,6 +387,9 @@ function onLogout() {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.topbar.on-search .header-tools {
+  margin-left: auto;
 }
 .icon-button {
   display: grid;

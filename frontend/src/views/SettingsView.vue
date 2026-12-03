@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   cleanupImageBackups,
@@ -17,9 +17,11 @@ import { formatFileSize } from '@/utils/format'
 import { APP_VERSION } from '@/utils/version'
 import AppIcon from '@/components/AppIcon.vue'
 import LibraryOrderList from '@/components/LibraryOrderList.vue'
+import { useAuth } from '@/composables/useAuth'
 import { normalizeScrapeSource, scrapeSources } from '@/utils/scrapeSources'
 
 const router = useRouter()
+const { isAuthenticated } = useAuth()
 const appVersion = APP_VERSION
 
 const settings = ref<Settings | null>(null)
@@ -101,6 +103,9 @@ const sections = [
 const isDirty = computed(
   () => Boolean(initialSnapshot.value) && JSON.stringify(form.value) !== initialSnapshot.value,
 )
+const leaveDialog = ref(false)
+let leaveDecision: Promise<boolean> | undefined
+let resolveLeave: ((allow: boolean) => void) | undefined
 const priorityPick = ref<string[]>([])
 const isStash = computed(() => form.value.scrape_source === 'stash')
 const activeSourceFields = computed(() => scrapeSources[form.value.scrape_source])
@@ -425,15 +430,16 @@ function removePriority(index: number) {
 }
 
 async function save() {
+  if (saving.value) return false
   if (imageProxyError.value || imageSiteBaseError.value) {
     activeSection.value = 'images'
     ElMessage.warning(imageSiteBaseError.value || imageProxyError.value)
-    return
+    return false
   }
   if (isStash.value && !form.value.stash_base_url.trim()) {
     activeSection.value = 'metadata'
     ElMessage.warning('请填写 Stash 服务地址')
-    return
+    return false
   }
   if (
     form.value.auto_translate &&
@@ -442,7 +448,7 @@ async function save() {
   ) {
     activeSection.value = 'translation'
     ElMessage.warning('请填写 AI API 地址和模型名称')
-    return
+    return false
   }
   saving.value = true
   try {
@@ -486,15 +492,57 @@ async function save() {
     })
     void refreshHealth()
     ElMessage.success('设置已保存')
+    return true
   } catch (e: unknown) {
     ElMessage.error(getErrorMessage(e, '保存失败'))
+    return false
   } finally {
     saving.value = false
   }
 }
 
+function finishLeave(allow: boolean) {
+  leaveDialog.value = false
+  resolveLeave?.(allow)
+  resolveLeave = undefined
+  leaveDecision = undefined
+}
+
+async function saveAndLeave() {
+  finishLeave(await save())
+}
+
+onBeforeRouteLeave((to) => {
+  if (to.name === 'login' && !isAuthenticated.value) {
+    finishLeave(false)
+    return true
+  }
+  if (leaveDecision) return leaveDecision
+  if (!isDirty.value) return true
+  if (saving.value) return false
+  leaveDialog.value = true
+  leaveDecision = new Promise((resolve) => {
+    resolveLeave = resolve
+  })
+  return leaveDecision
+})
+
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = true
+}
+
+watch(isDirty, (dirty) => {
+  if (dirty) window.addEventListener('beforeunload', warnBeforeUnload)
+  else window.removeEventListener('beforeunload', warnBeforeUnload)
+})
+
 onMounted(() => {
   void load().catch((e: unknown) => ElMessage.error(getErrorMessage(e, '无法读取设置')))
+})
+onBeforeUnmount(() => {
+  finishLeave(false)
+  window.removeEventListener('beforeunload', warnBeforeUnload)
 })
 </script>
 
@@ -534,7 +582,7 @@ onMounted(() => {
           <AppIcon :name="section.icon" :size="17" /><span>{{ section.label }}</span>
         </button>
       </nav>
-      <div class="settings-content">
+      <div class="settings-content" :inert="saving">
         <section
           v-show="activeSection === 'metadata'"
           class="settings-panel"
@@ -1087,9 +1135,40 @@ onMounted(() => {
         </footer>
       </div>
     </div>
+    <el-dialog
+      :model-value="leaveDialog"
+      title="有尚未保存的修改"
+      width="min(480px, 92vw)"
+      :show-close="!saving"
+      :close-on-press-escape="!saving"
+      :close-on-click-modal="!saving"
+      @update:model-value="finishLeave(false)"
+    >
+      <p class="leave-note">保存当前设置，或放弃本次修改后离开。</p>
+      <template #footer>
+        <div class="leave-actions">
+          <el-button :disabled="saving" @click="finishLeave(false)">继续编辑</el-button>
+          <el-button :disabled="saving" @click="finishLeave(true)">放弃修改</el-button>
+          <el-button type="primary" :loading="saving" @click="saveAndLeave">保存并离开</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 <style scoped>
+.leave-note {
+  margin: 0;
+  color: var(--muted);
+}
+.leave-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.leave-actions > .el-button {
+  min-height: 44px;
+}
 .settings-layout {
   display: grid;
   grid-template-columns: 174px minmax(0, 1fr);

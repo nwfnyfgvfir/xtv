@@ -242,6 +242,7 @@ def init_db() -> None:
     _ensure_column("background_jobs", "waiting", "INTEGER", "0")
     _ensure_column("background_jobs", "scan_manifest_json", "TEXT", "'{}'")
     _ensure_column("background_jobs", "prune_confirmation_count", "INTEGER NOT NULL", "0")
+    _ensure_column("playback_progress", "hidden_from_continue_watching", "BOOLEAN NOT NULL", "0")
     if old_scan_policy:
         # Legacy auto_scan_enabled was unused: preserve the previously monitored libraries.
         with engine.begin() as conn:

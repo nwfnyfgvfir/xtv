@@ -17,17 +17,20 @@ import {
   getSettings,
   playMedia,
   renameMedia,
+  resetProgress,
   rescrapeMedia,
+  restoreProgress,
   translateMedia,
   unfavoriteMedia,
 } from '@/api/media'
 import type { MediaDetail, PlayInfo, ScrapeSource, Settings } from '@/api/types'
 import { normalizeScrapeSource, scrapeSources } from '@/utils/scrapeSources'
 import { getErrorMessage } from '@/utils/errors'
-import { formatFileSize } from '@/utils/format'
+import { formatFileSize, formatTime } from '@/utils/format'
 import { monogramChar, monogramStyle } from '@/utils/monogram'
 import { useCoverImage } from '@/composables/useCoverImage'
 import { mediaImageCandidates } from '@/utils/imageCandidates'
+import { showUndoMessage } from '@/utils/undoMessage'
 
 const props = defineProps<{ id: string }>()
 const route = useRoute()
@@ -40,6 +43,13 @@ const coverPreviewVisible = ref(false)
 const editVisible = ref(false)
 const favLoading = ref(false)
 const playLoading = ref(false)
+const resettingProgress = ref(false)
+const position = computed(() => item.value?.progress?.position_sec ?? 0)
+const playLabel = computed(() => {
+  if (playLoading.value) return '准备中…'
+  if (playing.value) return '回到播放器'
+  return position.value >= 5 ? `从 ${formatTime(position.value)} 继续` : '立即播放'
+})
 let detailRequest = 0
 let playRequest: AbortController | undefined
 const { tasks, acceptTask, panelOpen } = useTasks()
@@ -239,7 +249,18 @@ function onScrapeSourceChange() {
   void loadProviders()
 }
 
+function showPlayer() {
+  playerWrap.value?.scrollIntoView({
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    block: 'start',
+  })
+}
+
 async function onPlay() {
+  if (playing.value) {
+    showPlayer()
+    return
+  }
   playRequest?.abort()
   const controller = new AbortController()
   playRequest = controller
@@ -252,7 +273,7 @@ async function onPlay() {
     play.value = source
     playing.value = true
     await nextTick()
-    if (!signal.aborted) playerWrap.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (!signal.aborted) showPlayer()
   } catch (e: unknown) {
     if (!signal.aborted) ElMessage.error(getErrorMessage(e, '获取播放地址失败'))
   } finally {
@@ -260,6 +281,41 @@ async function onPlay() {
       playRequest = undefined
       playLoading.value = false
     }
+  }
+}
+
+async function onResetProgress() {
+  const id = item.value?.id
+  if (id == null || resettingProgress.value) return
+  try {
+    await ElMessageBox.confirm('清除后，下次播放会从头开始。', '清除观看记录', {
+      type: 'warning',
+      confirmButtonText: '清除观看记录',
+      cancelButtonText: '保留记录',
+    })
+  } catch {
+    return
+  }
+  if (item.value?.id !== id) return
+  resettingProgress.value = true
+  try {
+    const result = await resetProgress(id)
+    if (item.value?.id === id) {
+      playing.value = false
+      item.value = { ...item.value, progress: null }
+    }
+    if (!result.progress.updated_at) {
+      ElMessage.success('观看记录已清除')
+      return
+    }
+    showUndoMessage('观看记录已清除', async () => {
+      const progress = await restoreProgress(id, result)
+      if (item.value?.id === id) item.value = { ...item.value, progress }
+    })
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '清除观看记录失败'))
+  } finally {
+    resettingProgress.value = false
   }
 }
 
@@ -464,6 +520,25 @@ watch(() => props.id, load)
             }}</span>
           </div>
           <h1 class="detail-title">{{ item.title || item.filename }}</h1>
+          <div class="primary-actions">
+            <button type="button" class="btn-play" :disabled="playLoading || resettingProgress" @click="onPlay">
+              <span v-if="playLoading" class="btn-spin" aria-hidden="true" />
+              <AppIcon v-else name="play" :size="18" />
+              <span>{{ playLabel }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn-fav"
+              :class="{ on: item.favorited }"
+              :disabled="favLoading"
+              :aria-pressed="item.favorited"
+              @click="onToggleFav"
+            >
+              <span v-if="favLoading" class="btn-spin" aria-hidden="true" />
+              <AppIcon v-else name="heart" :size="18" />
+              <span>{{ item.favorited ? '已收藏' : '收藏影片' }}</span>
+            </button>
+          </div>
           <div class="meta-line">
             <span v-if="item.score != null" class="rating"
               ><AppIcon name="star" :size="14" />{{ item.score.toFixed(1) }}</span
@@ -482,48 +557,17 @@ watch(() => props.id, load)
               {{ item.studio }}
             </button>
           </div>
-          <div v-if="tags.length" class="tags" role="list" aria-label="影片标签">
+          <div v-if="tags.length" class="tags" role="group" aria-label="影片标签">
             <button
               v-for="tag in tags"
               :key="tag"
               type="button"
               class="tag tag-btn"
               :class="{ accent: tag === '中文字幕' || tag === '中字' }"
-              role="listitem"
               :title="`按标签「${tag}」筛选`"
               @click="filterByTag(tag)"
             >
               {{ tag }}
-            </button>
-          </div>
-          <div class="primary-actions">
-            <button type="button" class="btn-play" :disabled="playLoading" @click="onPlay">
-              <span v-if="playLoading" class="btn-spin" aria-hidden="true" /><AppIcon
-                v-else
-                name="play"
-                :size="18"
-              /><span>{{ playLoading ? '准备中…' : '立即播放' }}</span>
-            </button>
-            <button
-              type="button"
-              class="btn-fav"
-              :class="{ on: item.favorited }"
-              :disabled="favLoading"
-              :aria-pressed="item.favorited"
-              @click="onToggleFav"
-            >
-              <span v-if="favLoading" class="btn-spin" aria-hidden="true" /><AppIcon
-                v-else
-                name="heart"
-                :size="18"
-              /><span>{{ item.favorited ? '已收藏' : '收藏影片' }}</span>
-            </button>
-            <button
-              type="button"
-              class="btn-fav btn-edit"
-              @click="editVisible = true"
-            >
-              <AppIcon name="edit" :size="17" /><span>编辑信息</span>
             </button>
           </div>
           <ExternalPlayersBar
@@ -580,9 +624,7 @@ watch(() => props.id, load)
               </button>
             </div>
           </section>
-          <p v-if="!item.plot && !item.actors?.length" class="no-details">
-            暂时没有更多介绍，可在右侧管理区重新刮削影片信息。
-          </p>
+          <p v-if="!item.plot && !item.actors?.length" class="no-details">暂无剧情和演员信息。</p>
         </div>
 
         <aside class="file-panel" aria-label="文件信息与管理">
@@ -610,10 +652,21 @@ watch(() => props.id, load)
           <details class="maintenance">
             <summary>
               <AppIcon name="settings" :size="17" /><span
-                >管理与刮削<small>更新信息、翻译与文件操作</small></span
+                >管理与刮削</span
               ><AppIcon name="down" class="disclosure-arrow" :size="16" />
             </summary>
             <div class="maintenance-content">
+              <div class="record-actions">
+                <el-button @click="editVisible = true">
+                  <AppIcon name="edit" :size="16" />编辑信息
+                </el-button>
+                <el-button
+                  v-if="position > 0 || playing"
+                  :loading="resettingProgress"
+                  :disabled="playLoading"
+                  @click="onResetProgress"
+                >清除观看记录</el-button>
+              </div>
               <div class="scrape-row">
                 <div class="management-field">
                   <span>刮削后端</span>
@@ -957,9 +1010,10 @@ watch(() => props.id, load)
 }
 .primary-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 11px;
-  margin: 28px 0 24px;
+  margin: 0 0 19px;
 }
 .btn-play,
 .btn-fav {
@@ -982,6 +1036,10 @@ watch(() => props.id, load)
 .btn-play :deep(svg) {
   fill: currentColor;
   stroke-width: 1;
+}
+.btn-play :deep(svg),
+.btn-fav :deep(svg) {
+  flex-shrink: 0;
 }
 .btn-play:hover:not(:disabled) {
   background: var(--accent-hover);
@@ -1024,7 +1082,7 @@ watch(() => props.id, load)
   border-top: 1px solid var(--border-subtle);
   background: transparent;
   border-radius: 0;
-  margin: 0;
+  margin: 20px 0 0;
 }
 .hero-info :deep(.ep-toolbar) {
   gap: 8px;
@@ -1187,15 +1245,10 @@ watch(() => props.id, load)
   cursor: pointer;
   color: var(--text-soft);
   font-size: 12px;
+  min-height: 44px;
 }
 .maintenance summary::-webkit-details-marker {
   display: none;
-}
-.maintenance summary small {
-  display: block;
-  font-size: 10px;
-  color: var(--faint);
-  margin-top: 3px;
 }
 .disclosure-arrow {
   margin-left: auto;
@@ -1206,7 +1259,15 @@ watch(() => props.id, load)
   transform: rotate(180deg);
 }
 .maintenance-content {
-  padding-top: 22px;
+  padding-top: 12px;
+}
+.record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .scrape-row {
   display: grid;
@@ -1336,13 +1397,19 @@ watch(() => props.id, load)
   }
 }
 @media (max-width: 640px) {
+  .detail-page {
+    padding-top: 12px;
+  }
   .top-actions {
-    margin-bottom: 23px;
+    margin-bottom: 8px;
+  }
+  .back-btn {
+    min-height: 44px;
   }
   .detail {
     grid-template-columns: minmax(0, 1fr);
     padding-bottom: 28px;
-    gap: 23px;
+    gap: 14px;
   }
   .cover-wrap {
     width: 100%;
@@ -1353,23 +1420,27 @@ watch(() => props.id, load)
   }
   .detail-title {
     font-size: 22px;
-    margin: 14px 0;
+    line-height: 1.4;
+    margin: 9px 0 12px;
   }
   .meta-line {
     font-size: 11px;
     gap: 9px 14px;
   }
   .tags {
-    margin-top: 18px;
+    margin-top: 12px;
   }
   .primary-actions {
-    margin: 24px 0;
+    gap: 8px;
+    margin: 0 0 16px;
   }
   .btn-play,
   .btn-fav {
-    flex: 1;
-    padding: 0 14px;
+    padding: 0 12px;
     min-height: 48px;
+  }
+  .btn-play {
+    flex: 1 1 auto;
   }
   .detail-content {
     padding-top: 26px;
@@ -1388,8 +1459,9 @@ watch(() => props.id, load)
     font-size: 12px;
   }
   .maintenance-actions > .el-button,
-  .file-actions > .el-button {
-    min-height: 43px;
+  .file-actions > .el-button,
+  .record-actions > .el-button {
+    min-height: 44px;
     flex: 1;
     font-size: 12px;
   }
@@ -1399,6 +1471,20 @@ watch(() => props.id, load)
   .player-wrap {
     padding: 12px;
     scroll-margin-top: 82px;
+  }
+}
+@media (max-width: 640px) and (max-height: 620px) {
+  .detail-page {
+    padding-top: 8px;
+  }
+  .top-actions {
+    margin-bottom: 4px;
+  }
+  .detail {
+    gap: 8px;
+  }
+  .detail-title {
+    font-size: 21px;
   }
 }
 </style>
