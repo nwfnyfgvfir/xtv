@@ -557,19 +557,6 @@ watch(() => props.id, load)
               {{ item.studio }}
             </button>
           </div>
-          <div v-if="tags.length" class="tags" role="group" aria-label="影片标签">
-            <button
-              v-for="tag in tags"
-              :key="tag"
-              type="button"
-              class="tag tag-btn"
-              :class="{ accent: tag === '中文字幕' || tag === '中字' }"
-              :title="`按标签「${tag}」筛选`"
-              @click="filterByTag(tag)"
-            >
-              {{ tag }}
-            </button>
-          </div>
           <ExternalPlayersBar
             :media-id="item.id"
             :name="item.filename || item.number || item.title || 'video'"
@@ -625,6 +612,22 @@ watch(() => props.id, load)
             </div>
           </section>
           <p v-if="!item.plot && !item.actors?.length" class="no-details">暂无剧情和演员信息。</p>
+          <section v-if="tags.length" class="content-section detail-tags" aria-label="影片标签">
+            <h2>标签</h2>
+            <div class="tags">
+              <button
+                v-for="tag in tags"
+                :key="tag"
+                type="button"
+                class="tag tag-btn"
+                :class="{ accent: tag === '中文字幕' || tag === '中字' }"
+                :title="`按标签「${tag}」筛选`"
+                @click="filterByTag(tag)"
+              >
+                {{ tag }}
+              </button>
+            </div>
+          </section>
         </div>
 
         <aside class="file-panel" aria-label="文件信息与管理">
@@ -994,13 +997,12 @@ watch(() => props.id, load)
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
-  margin: 23px 0 0;
 }
 .tag {
   color: var(--muted);
   border: 1px solid var(--border);
   border-radius: 5px;
-  font-size: 10px;
+  font-size: 11px;
   padding: 3px 9px;
 }
 .tag.accent {
@@ -1117,6 +1119,9 @@ watch(() => props.id, load)
 }
 .content-section + .content-section {
   margin-top: 35px;
+}
+.content-section.detail-tags {
+  margin-top: 22px;
 }
 .content-section h2,
 .file-panel h2,
@@ -1408,8 +1413,8 @@ watch(() => props.id, load)
   }
   .detail {
     grid-template-columns: minmax(0, 1fr);
-    padding-bottom: 28px;
-    gap: 14px;
+    padding-bottom: 12px;
+    gap: 12px;
   }
   .cover-wrap {
     width: 100%;
@@ -1424,15 +1429,15 @@ watch(() => props.id, load)
     margin: 9px 0 12px;
   }
   .meta-line {
-    font-size: 11px;
+    font-size: 12px;
     gap: 9px 14px;
   }
-  .tags {
-    margin-top: 12px;
+  .tag {
+    min-height: 44px;
   }
   .primary-actions {
     gap: 8px;
-    margin: 0 0 16px;
+    margin: 0 0 12px;
   }
   .btn-play,
   .btn-fav {
@@ -1442,9 +1447,30 @@ watch(() => props.id, load)
   .btn-play {
     flex: 1 1 auto;
   }
+  .hero-info :deep(.external-players) {
+    margin: 6px 0 0;
+    padding: 0;
+    border: 0;
+  }
+  .hero-info :deep(.ep-action),
+  .hero-info :deep(.ep-toggle) {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .hero-info :deep(.ep-icon-btn) {
+    width: 44px;
+    height: 44px;
+  }
   .detail-content {
-    padding-top: 26px;
+    padding-top: 18px;
     gap: 27px;
+  }
+  .content-section h2 {
+    margin-bottom: 10px;
+  }
+  .plot {
+    font-size: 14px;
+    line-height: 1.8;
   }
   .file-panel {
     padding: 19px;

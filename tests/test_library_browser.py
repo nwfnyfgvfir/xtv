@@ -237,6 +237,7 @@ def test_mobile_library_and_detail_keep_browsing_and_playback_above_navigation(p
     with run_app(tmp_path) as url, httpx.Client(base_url=url, trust_env=False, timeout=5) as api:
         api.patch("/api/media/1", json={
             "title": title, "studio": "海岸工作室",
+            "plot": "从一班早船出发，记录港口与岛屿的风景。",
             "tags": ["自然地理", "沿海", "四季", "旅行", "人物故事", "城市", "摄影", "群岛"],
         }).raise_for_status()
         api.put("/api/media/1/progress", json={"position_sec": 754, "duration_sec": 3120}).raise_for_status()
@@ -254,10 +255,26 @@ def test_mobile_library_and_detail_keep_browsing_and_playback_above_navigation(p
         toggle = page.get_by_role("button", name="筛选与排序")
         toggle.click()
         expect(toggle).to_have_attribute("aria-expanded", "true")
+        filters = page.get_by_role("dialog", name="筛选与排序")
+        expect(filters).to_be_visible()
+        expect(page.locator("html")).to_have_css("overflow-y", "hidden")
         expect(tag).to_be_visible()
-        expect(page.get_by_role("combobox", name="影片排序")).to_be_visible()
+        sort = filters.get_by_role("combobox", name="影片排序")
+        expect(sort).to_be_visible()
+        assert page.locator("[data-media-id] h3").bounding_box()["y"] == heading["y"]
+        sort.press("Escape")
+        expect(filters).to_be_hidden()
+        expect(page.locator("html")).to_have_css("overflow-y", "visible")
+        expect(toggle).to_be_focused()
         toggle.click()
+        filters.get_by_role("button", name="观看中", exact=True).click()
+        filters.get_by_role("button", name="完成").click()
         expect(tag).to_be_hidden()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(page.get_by_role("list", name="已选筛选条件")).to_have_text("观看中")
+        page.get_by_role("button", name="清除筛选").click()
+        expect(page.get_by_role("list", name="已选筛选条件")).to_be_hidden()
+        expect_selected_library(page, "Library A", title)
 
         page.goto(url + "/media/1", wait_until="domcontentloaded")
         play = page.get_by_role("button", name="从 12:34 继续")
@@ -265,6 +282,12 @@ def test_mobile_library_and_detail_keep_browsing_and_playback_above_navigation(p
         page.evaluate("document.fonts.ready")
         bounds = play.bounding_box()
         assert bounds["height"] >= 44 and bounds["y"] + bounds["height"] <= nav["y"]
+        external = page.get_by_role("button", name="外部播放")
+        copy = page.get_by_role("button", name="复制链接")
+        expect(external).to_have_attribute("aria-expanded", "false")
+        expect(copy).to_be_hidden()
+        external.click()
+        expect(copy).to_be_visible()
 
 
 def test_polling_fallback_pauses_and_resumes_with_the_view(page, app_url):
@@ -387,7 +410,8 @@ def test_empty_scan_keeps_favorites_and_progress_until_confirmed(page, tmp_path)
         folder.mkdir()
         page.goto(url, wait_until="domcontentloaded")
         expect_selected_library(page, "Library A", "SMOKE-001")
-        page.get_by_role("button", name="扫描目录", exact=True).click()
+        page.get_by_role("button", name="媒体库管理").click()
+        page.get_by_role("menuitem", name="扫描目录", exact=True).click()
         expect(page.get_by_text("扫描已保留 1 条待清理索引", exact=False)).to_be_visible()
         assert api.get("/api/favorites").raise_for_status().json()["total"] == 1
         assert api.get(progress_url).raise_for_status().json()["position_sec"] == 35

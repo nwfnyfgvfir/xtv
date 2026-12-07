@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import AppIcon from '@/components/AppIcon.vue'
 import { playMedia } from '@/api/media'
 import type { PlayInfo } from '@/api/types'
 import { getErrorMessage } from '@/utils/errors'
@@ -30,6 +31,8 @@ const emit = defineEmits<{
 const busy = ref(false)
 const prefetching = ref(false)
 const showAll = ref(loadShowAllPlayers())
+const expanded = ref(false)
+const playersId = useId()
 const localPlay = ref<PlayInfo | null>(null)
 const absUrl = ref<string | null>(null)
 const mobile = isMobileBrowser()
@@ -109,6 +112,7 @@ onMounted(() => {
 watch(
   () => props.mediaId,
   () => {
+    expanded.value = false
     localPlay.value = props.play ?? null
     absUrl.value = null
     if (props.play) {
@@ -207,51 +211,64 @@ async function onCopy() {
 
 <template>
   <div class="external-players" :class="{ busy: busy || prefetching }">
-    <div class="ep-toolbar">
-      <span class="ep-label">外部播放</span>
-      <span v-if="prefetching && !absUrl" class="ep-status">准备地址…</span>
-      <button type="button" class="ep-action" :disabled="busy" @click="onCopy">复制链接</button>
-      <button
-        type="button"
-        class="ep-toggle"
-        :aria-pressed="showAll"
-        :title="showAll ? '仅显示本平台播放器' : '显示全部播放器'"
-        @click="toggleShowAll"
-      >
-        <svg
-          class="ep-arrow"
-          :class="{ open: showAll }"
-          viewBox="0 0 24 24"
-          width="18"
-          height="18"
-          aria-hidden="true"
+    <button
+      type="button"
+      class="ep-disclosure"
+      :aria-expanded="expanded"
+      :aria-controls="playersId"
+      @click="expanded = !expanded"
+    >
+      <AppIcon name="external" :size="15" />
+      外部播放
+      <AppIcon class="ep-disclosure-arrow" name="down" :size="14" />
+    </button>
+    <div :id="playersId" class="ep-content" :class="{ expanded }">
+      <div class="ep-toolbar">
+        <span class="ep-label">外部播放</span>
+        <span v-if="prefetching && !absUrl" class="ep-status">准备地址…</span>
+        <button type="button" class="ep-action" :disabled="busy" @click="onCopy">复制链接</button>
+        <button
+          type="button"
+          class="ep-toggle"
+          :aria-pressed="showAll"
+          :title="showAll ? '仅显示本平台播放器' : '显示全部播放器'"
+          @click="toggleShowAll"
         >
-          <path
-            fill="currentColor"
-            d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"
-          />
-        </svg>
-        <span class="ep-toggle-text">{{ showAll ? '收起' : '全部' }}</span>
-      </button>
-    </div>
-    <div class="ep-icons" role="list" aria-label="外部播放器">
-      <!--
-        Real <a href> so mobile Chrome keeps user-gesture for intent:// / nplayer- / etc.
-        href is empty until prefetch finishes; click then falls back with a tip.
-      -->
-      <a
-        v-for="p in visiblePlayers"
-        :key="p.icon"
-        class="ep-icon-btn"
-        role="listitem"
-        :title="p.name"
-        :aria-label="p.name"
-        :href="playerHrefs.get(p.icon) || undefined"
-        :class="{ disabled: busy || (!absUrl && prefetching) }"
-        @click="onPlayerClick($event, p)"
-      >
-        <img :src="playerIconSrc(p.icon)" :alt="p.name" width="32" height="32" draggable="false" />
-      </a>
+          <svg
+            class="ep-arrow"
+            :class="{ open: showAll }"
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            aria-hidden="true"
+          >
+            <path
+              fill="currentColor"
+              d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"
+            />
+          </svg>
+          <span class="ep-toggle-text">{{ showAll ? '收起' : '全部' }}</span>
+        </button>
+      </div>
+      <div class="ep-icons" role="list" aria-label="外部播放器">
+        <!--
+          Real <a href> so mobile Chrome keeps user-gesture for intent:// / nplayer- / etc.
+          href is empty until prefetch finishes; click then falls back with a tip.
+        -->
+        <a
+          v-for="p in visiblePlayers"
+          :key="p.icon"
+          class="ep-icon-btn"
+          role="listitem"
+          :title="p.name"
+          :aria-label="p.name"
+          :href="playerHrefs.get(p.icon) || undefined"
+          :class="{ disabled: busy || (!absUrl && prefetching) }"
+          @click="onPlayerClick($event, p)"
+        >
+          <img :src="playerIconSrc(p.icon)" :alt="p.name" width="32" height="32" draggable="false" />
+        </a>
+      </div>
     </div>
   </div>
 </template>
@@ -266,6 +283,9 @@ async function onCopy() {
 }
 .external-players.busy {
   opacity: 0.85;
+}
+.ep-disclosure {
+  display: none;
 }
 .ep-toolbar {
   display: flex;
@@ -384,6 +404,44 @@ async function onCopy() {
   .ep-icon-btn img {
     width: 36px;
     height: 36px;
+  }
+}
+@media (max-width: 640px) {
+  .ep-disclosure {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ep-disclosure:hover,
+  .ep-disclosure[aria-expanded='true'] {
+    color: var(--accent);
+  }
+  .ep-disclosure-arrow {
+    margin-left: auto;
+  }
+  .ep-disclosure[aria-expanded='true'] .ep-disclosure-arrow {
+    transform: rotate(180deg);
+  }
+  .ep-content:not(.expanded),
+  .ep-label {
+    display: none;
+  }
+  .ep-toolbar {
+    margin-bottom: 4px;
+  }
+  .ep-action,
+  .ep-toggle {
+    min-height: 44px;
   }
 }
 </style>

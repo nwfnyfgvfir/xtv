@@ -15,7 +15,9 @@ const emit = defineEmits<{ refreshed: [MediaListItem] }>()
 const favLoading = ref(false)
 const favorited = ref(Boolean(props.item.favorited))
 
-const title = computed(() => props.item.title || props.item.number || props.item.filename)
+const identifier = computed(() => props.item.number?.trim() || props.item.filename)
+const title = computed(() => props.item.title?.trim() || identifier.value)
+const showIdentifier = computed(() => identifier.value !== title.value)
 // Prefer the complete landscape cover, retaining other artwork as recovery candidates.
 const { src: cover, showImage, failed: coverFailed, onError: onImgError } = useCoverImage(() => mediaImageCandidates(props.item))
 const isChineseSub = computed(() => props.item.subtitle_flag === 'C')
@@ -26,7 +28,7 @@ const year = computed(() => (props.item.release_date || '').slice(0, 4))
 // Prefer something human-readable over the raw "local"/"strm" token.
 const metaText = computed(() => {
   const parts = [year.value, props.item.source_type === 'local' ? '本地' : 'STRM'].filter(Boolean)
-  return parts.length ? parts.join('  ') : props.item.source_type
+  return parts.join(' · ')
 })
 
 watch(
@@ -63,7 +65,7 @@ async function toggleFav(e: Event) {
     <router-link
       :to="`/media/${item.id}`"
       class="card-link"
-      :aria-label="`查看影片 ${item.number || ''} ${title}`"
+      :aria-label="showIdentifier ? `查看影片 ${title} · ${identifier}` : `查看影片 ${title}`"
       @click="onOpen"
     >
       <div class="poster" :title="coverFailed ? '图片加载失败，进入详情可重试' : undefined">
@@ -89,9 +91,12 @@ async function toggleFav(e: Event) {
         <span class="hover-action"><AppIcon name="external" :size="16" />查看详情</span>
       </div>
       <div class="meta">
-        <span class="media-number" :title="item.filename">{{ item.number || item.filename }}</span>
         <h3 class="title" :title="title">{{ title }}</h3>
-        <p class="sub">{{ metaText }}</p>
+        <p class="sub">
+          <span v-if="showIdentifier" class="media-number" :title="item.filename">{{ identifier }}</span>
+          <span v-if="showIdentifier" aria-hidden="true">·</span>
+          <span>{{ metaText }}</span>
+        </p>
       </div>
     </router-link>
     <button
@@ -277,42 +282,38 @@ async function toggleFav(e: Event) {
   }
 }
 .meta {
-  padding: 13px 1px 0;
+  padding: 9px 1px 0;
 }
 .media-number {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  min-width: 0;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  color: var(--text-soft);
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
-  letter-spacing: 0.015em;
-  font-size: 13px;
-  font-weight: 600;
 }
 .title {
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.6;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: 3.2em;
-  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+  margin: 0;
 }
 .card-link:hover .title {
-  color: var(--text-soft);
+  color: var(--accent);
 }
 .sub {
-  color: var(--faint);
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--muted);
   font-size: 11px;
-  margin: 7px 0 0;
-  letter-spacing: 0.025em;
+  margin: 4px 0 0;
+  white-space: nowrap;
 }
 @media (hover: none), (any-pointer: coarse) {
   .fav {
@@ -326,13 +327,10 @@ async function toggleFav(e: Event) {
 }
 @media (max-width: 640px) {
   .meta {
-    padding-top: 11px;
+    padding-top: 8px;
   }
   .title {
-    font-size: 12px;
-  }
-  .media-number {
-    font-size: 12px;
+    font-size: 14px;
   }
 }
 </style>

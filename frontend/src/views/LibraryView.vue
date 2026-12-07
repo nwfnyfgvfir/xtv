@@ -12,6 +12,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import LibraryToolsDialog from '@/components/LibraryToolsDialog.vue'
 import LibraryOrderList from '@/components/LibraryOrderList.vue'
+import LibraryFilterControls, { libraryFilterOptions, type MediaFilter } from '@/components/LibraryFilterControls.vue'
 import { isActiveTask, useTasks } from '@/composables/useTasks'
 import {
   createLibrary,
@@ -28,11 +29,9 @@ import {
 import type { ContinueWatchingItem, Library, MediaFacets, MediaListItem, MediaSort } from '@/api/types'
 import { usePagedRoute } from '@/composables/usePagedRoute'
 import { getErrorMessage } from '@/utils/errors'
-import { loadMediaSort, MEDIA_SORT_OPTIONS, saveMediaSort } from '@/utils/mediaSort'
+import { loadMediaSort, saveMediaSort } from '@/utils/mediaSort'
 import { DEFAULT_PAGE_SIZE, queryString } from '@/utils/pageQuery'
 import { showUndoMessage } from '@/utils/undoMessage'
-
-type MediaFilter = '' | 'in_progress' | 'unscraped' | 'chinese' | 'favorited'
 
 const { route, page, replaceQuery, goPage, syncPageFromRoute } = usePagedRoute()
 
@@ -47,7 +46,22 @@ const filter = ref<MediaFilter>(parseFilter(queryString(route.query, 'filter')))
 const selectedTag = ref<string>(queryString(route.query, 'tag'))
 const selectedStudio = ref<string>(queryString(route.query, 'studio'))
 const showFilters = ref(false)
-const filterCount = computed(() => [filter.value, selectedTag.value, selectedStudio.value].filter(Boolean).length)
+const compactFilterViewport = window.matchMedia('(max-width: 860px)')
+const compactFilters = ref(compactFilterViewport.matches)
+const filterControlProps = computed(() => ({
+  facets: facets.value,
+  filter: filter.value,
+  sort: sort.value,
+  tag: selectedTag.value,
+  studio: selectedStudio.value,
+}))
+const filterControlEvents = { filter: onFilterChange, sort: onSortChange, tag: onTagChange, studio: onStudioChange }
+const activeFilters = computed(() => [
+  filter.value && libraryFilterOptions.find(({ value }) => value === filter.value)?.label,
+  selectedTag.value && `标签 · ${selectedTag.value}`,
+  selectedStudio.value && `片商 · ${selectedStudio.value}`,
+].filter((label): label is string => Boolean(label)))
+const filterCount = computed(() => activeFilters.value.length)
 const resultCount = computed(() => `${total.value} ${filterCount.value ? '个结果' : '部影片'}`)
 const PAGE_SIZE = DEFAULT_PAGE_SIZE
 const loading = ref(false)
@@ -104,10 +118,22 @@ function onPathPicked(path: string) {
 }
 
 function parseFilter(raw: string): MediaFilter {
-  if (raw === 'in_progress' || raw === 'unscraped' || raw === 'chinese' || raw === 'favorited') {
-    return raw
+  return libraryFilterOptions.find(({ value }) => value === raw)?.value ?? ''
+}
+
+function onFilterViewportChange(event: MediaQueryListEvent) {
+  compactFilters.value = event.matches
+  if (!event.matches) showFilters.value = false
+}
+
+function onFilterDrawerEscape(event: KeyboardEvent) {
+  const control = event.target
+  // Select handles Escape even when its options are closed.
+  if (control instanceof HTMLElement && control.matches('[role="combobox"][aria-expanded="false"]')) {
+    event.stopPropagation()
+    event.preventDefault()
+    showFilters.value = false
   }
-  return ''
 }
 
 const currentLibrary = computed(
@@ -456,6 +482,7 @@ function onMoreCommand(cmd: string) {
   if (cmd === 'scan') void onScan(lib)
   if (cmd === 'rescrape') void onRescrapePending(lib)
   if (cmd === 'tools') showTools.value = true
+  if (cmd === 'sort') showLibraryOrder.value = true
 }
 
 function finishedTasksSignature(entries: typeof tasks.value, libraryId: number) {
@@ -543,71 +570,59 @@ onMounted(activate)
 onActivated(activate)
 onDeactivated(deactivate)
 onBeforeUnmount(deactivate)
+onMounted(() => compactFilterViewport.addEventListener('change', onFilterViewportChange))
+onBeforeUnmount(() => compactFilterViewport.removeEventListener('change', onFilterViewportChange))
 </script>
 
 <template>
   <div class="page library-page">
     <header class="page-header library-header">
-      <div>
-        <h1 class="page-title">媒体库</h1>
-        <p v-if="currentLibrary && !loading && !loadError" class="page-description">{{ resultCount }}</p>
-      </div>
-      <el-button v-if="libraries.length" class="add-lib-btn" type="primary" @click="showCreate = true"
-        ><AppIcon name="plus" :size="17" />添加媒体库</el-button
-      >
+      <h1 class="page-title">媒体库</h1>
+      <el-button v-if="libraries.length" class="add-lib-btn" @click="showCreate = true">
+        <AppIcon name="plus" :size="16" />添加媒体库
+      </el-button>
     </header>
 
-    <nav v-if="libraries.length" class="lib-tabs" aria-label="选择媒体库">
-      <button
-        v-for="lib in libraries"
-        :key="lib.id"
-        type="button"
-        class="lib-tab"
-        :class="{ on: lib.id === currentLibraryId }"
-        :aria-pressed="lib.id === currentLibraryId"
-        @click="selectLibrary(lib.id)"
-      >
-        <AppIcon name="folder" :size="16" /><span class="name">{{ lib.name }}</span
-        ><span class="count">{{ lib.media_count ?? 0 }}</span>
-      </button>
-      <button v-if="libraries.length > 1" type="button" class="lib-tab lib-sort" aria-label="排序媒体库" @click="showLibraryOrder = true">
-        <span aria-hidden="true">⠿</span>排序
-      </button>
-    </nav>
-
-    <div v-if="currentLibrary" class="lib-toolbar">
-      <div class="library-location" :title="currentLibrary.path">
-        <AppIcon name="folder" :size="15" /><span>{{ currentLibrary.path }}</span
-        ><span class="source-kind">{{ currentLibrary.type }}</span>
-      </div>
-      <div class="actions">
-        <el-button
-          :loading="scanningId === currentLibrary.id"
-          :disabled="scanningId != null && scanningId !== currentLibrary.id"
-          @click="onScan(currentLibrary)"
-          ><AppIcon name="refresh" :size="15" />扫描目录</el-button
+    <div v-if="libraries.length" class="library-switcher">
+      <nav class="lib-tabs" aria-label="选择媒体库">
+        <button
+          v-for="lib in libraries"
+          :key="lib.id"
+          type="button"
+          class="lib-tab"
+          :aria-pressed="lib.id === currentLibraryId"
+          :title="lib.name"
+          @click="selectLibrary(lib.id)"
         >
+          <AppIcon name="folder" :size="15" /><span class="name">{{ lib.name }}</span>
+          <span class="count">{{ lib.media_count ?? 0 }}</span>
+        </button>
+      </nav>
+      <el-dropdown v-if="currentLibrary" trigger="click" placement="bottom-end" @command="onMoreCommand">
         <el-button
-          :loading="scanningId === currentLibrary.id"
-          :disabled="scanningId != null && scanningId !== currentLibrary.id"
-          title="刮削当前库中尚未刮削的影片"
-          @click="onRescrapePending(currentLibrary)"
-          >补全元数据</el-button
+          class="library-more"
+          aria-label="媒体库管理"
+          title="媒体库管理"
+          :aria-busy="scanningId === currentLibrary.id"
         >
-        <el-dropdown trigger="click" @command="onMoreCommand">
-          <el-button class="library-more" aria-label="媒体库管理" title="媒体库管理"
-            ><AppIcon name="dots" :size="18"
-          /></el-button>
-          <template #dropdown
-            ><el-dropdown-menu
-              ><el-dropdown-item command="tools">扫描设置</el-dropdown-item
-              ><el-dropdown-item command="delete"
-                ><span class="danger-text">删除媒体库</span></el-dropdown-item
-              ></el-dropdown-menu
-            ></template
-          >
-        </el-dropdown>
-      </div>
+          <AppIcon name="dots" :size="18" />
+        </el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item class="library-menu-location" disabled :title="currentLibrary.path">
+              <AppIcon name="folder" :size="15" /><span>{{ currentLibrary.path }}</span>
+              <small>{{ currentLibrary.type }}</small>
+            </el-dropdown-item>
+            <el-dropdown-item divided :disabled="scanningId != null" command="scan">扫描目录</el-dropdown-item>
+            <el-dropdown-item :disabled="scanningId != null" command="rescrape">补全未刮削影片</el-dropdown-item>
+            <el-dropdown-item command="tools">扫描设置</el-dropdown-item>
+            <el-dropdown-item v-if="libraries.length > 1" command="sort">排序媒体库</el-dropdown-item>
+            <el-dropdown-item divided command="delete">
+              <span class="danger-text">删除媒体库</span>
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </div>
 
     <p v-if="currentLibrary?.watch_error" class="watcher-error" role="alert">{{ currentLibrary.watch_error }}</p>
@@ -624,128 +639,51 @@ onBeforeUnmount(deactivate)
       <div class="library-browse">
         <span v-if="!loading && !loadError" class="result-count">{{ resultCount }}</span>
         <el-button
+          v-if="compactFilters"
           class="filter-toggle"
           :class="{ 'has-filters': filterCount > 0 }"
+          aria-haspopup="dialog"
           :aria-expanded="showFilters"
           aria-controls="library-filter-options"
-          @click="showFilters = !showFilters"
+          @click="showFilters = true"
         >
           <AppIcon name="settings" :size="15" />
-          筛选与排序<span v-if="filterCount" class="filter-count">{{ filterCount }}</span>
+          筛选与排序<span v-if="filterCount" class="filter-count" aria-hidden="true">{{ filterCount }}</span>
         </el-button>
-        <el-dropdown trigger="click" @command="onMoreCommand">
-          <el-button class="library-more" aria-label="媒体库操作" title="媒体库操作">
-            <AppIcon name="dots" :size="18" />
-          </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item :disabled="scanningId != null" command="scan">扫描目录</el-dropdown-item>
-              <el-dropdown-item :disabled="scanningId != null" command="rescrape">补全未刮削影片</el-dropdown-item>
-              <el-dropdown-item command="tools">扫描设置</el-dropdown-item>
-              <el-dropdown-item divided command="delete">
-                <span class="danger-text">删除媒体库</span>
-              </el-dropdown-item>
-            </el-dropdown-menu>
+      </div>
+      <LibraryFilterControls
+        v-if="!compactFilters"
+        class="inline-filter-controls"
+        v-bind="filterControlProps"
+        v-on="filterControlEvents"
+      />
+      <template v-else>
+        <div v-if="filterCount" class="filter-summary">
+          <ul class="active-filters" role="list" aria-label="已选筛选条件">
+            <li v-for="(label, index) in activeFilters" :key="index" :title="label">{{ label }}</li>
+          </ul>
+          <button type="button" class="clear-filters" @click="clearFilters">清除筛选</button>
+        </div>
+        <el-drawer
+          id="library-filter-options"
+          v-model="showFilters"
+          class="library-filter-drawer"
+          title="筛选与排序"
+          direction="btt"
+          size="auto"
+          :lock-scroll="false"
+          append-to-body
+          @keydown.esc.capture="onFilterDrawerEscape"
+        >
+          <LibraryFilterControls stacked v-bind="filterControlProps" v-on="filterControlEvents" />
+          <template #footer>
+            <div class="filter-drawer-actions">
+              <el-button v-if="filterCount" @click="clearFilters">清除筛选</el-button>
+              <el-button type="primary" @click="showFilters = false">完成</el-button>
+            </div>
           </template>
-        </el-dropdown>
-      </div>
-      <div id="library-filter-options" class="filter-options" :class="{ expanded: showFilters }">
-        <div class="filter-chips" role="group" aria-label="列表筛选">
-          <button
-            type="button"
-            class="chip"
-            :class="{ on: filter === '' }"
-            :aria-pressed="filter === ''"
-            @click="onFilterChange('')"
-          >
-            全部影片
-          </button>
-          <button
-            type="button"
-            class="chip"
-            :class="{ on: filter === 'in_progress' }"
-            :aria-pressed="filter === 'in_progress'"
-            @click="onFilterChange('in_progress')"
-          >
-            <AppIcon name="clock" :size="13" />观看中
-          </button>
-          <button
-            type="button"
-            class="chip"
-            :class="{ on: filter === 'unscraped' }"
-            :aria-pressed="filter === 'unscraped'"
-            @click="onFilterChange('unscraped')"
-          >
-            未刮削
-          </button>
-          <button
-            type="button"
-            class="chip"
-            :class="{ on: filter === 'chinese' }"
-            :aria-pressed="filter === 'chinese'"
-            @click="onFilterChange('chinese')"
-          >
-            中字
-          </button>
-          <button
-            type="button"
-            class="chip"
-            :class="{ on: filter === 'favorited' }"
-            :aria-pressed="filter === 'favorited'"
-            @click="onFilterChange('favorited')"
-          >
-            <AppIcon name="heart" :size="13" />已收藏
-          </button>
-        </div>
-
-        <div class="facet-controls">
-          <el-select
-            v-if="facets.tags.length || selectedTag"
-            class="facet-select"
-            :model-value="selectedTag || undefined"
-            clearable
-            filterable
-            placeholder="按标签筛选"
-            aria-label="按标签筛选"
-            @change="onTagChange"
-          >
-            <el-option
-              v-for="t in facets.tags"
-              :key="t"
-              :label="t"
-              :value="t"
-            />
-          </el-select>
-          <el-select
-            v-if="facets.studios.length || selectedStudio"
-            class="facet-select"
-            :model-value="selectedStudio || undefined"
-            clearable
-            filterable
-            placeholder="按片商筛选"
-            aria-label="按片商筛选"
-            @change="onStudioChange"
-          >
-            <el-option
-              v-for="s in facets.studios"
-              :key="s"
-              :label="s"
-              :value="s"
-            />
-          </el-select>
-          <el-select
-            class="sort-select"
-            :model-value="sort"
-            aria-label="影片排序"
-            @change="onSortChange"
-            ><el-option
-              v-for="opt in MEDIA_SORT_OPTIONS"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-          /></el-select>
-        </div>
-      </div>
+        </el-drawer>
+      </template>
     </div>
 
     <LibraryToolsDialog v-model="showTools" :library="currentLibrary" @saved="refreshLibrary()" />
@@ -772,7 +710,7 @@ onBeforeUnmount(deactivate)
           <el-button @click="onPageChange(1)">返回第一页</el-button>
         </ListStatus>
         <ListStatus v-else-if="filterCount" title="没有符合筛选条件的影片">
-          <el-button @click="clearFilters">清除筛选</el-button>
+          <el-button v-if="!compactFilters" @click="clearFilters">清除筛选</el-button>
         </ListStatus>
         <ListStatus v-else title="这里还没有影片" hint="扫描当前目录，导入本地视频和 STRM 直链。">
           <el-button :loading="scanningId === currentLibrary.id" :disabled="scanningId !== null" @click="onScan(currentLibrary)">
@@ -836,50 +774,56 @@ onBeforeUnmount(deactivate)
   font-size: 12px;
   line-height: 1.7;
 }
+.library-page {
+  padding-top: 28px;
+}
+.library-header {
+  align-items: center;
+  margin-bottom: 12px;
+}
 .add-lib-btn {
   flex-shrink: 0;
 }
-.library-header {
-  margin-bottom: 26px;
+.library-switcher {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .lib-tabs {
   display: flex;
-  gap: 26px;
+  gap: 22px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--border-subtle);
-  margin-bottom: 16px;
+  scrollbar-width: thin;
 }
 .lib-tab {
-  position: relative;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 9px;
-  background: none;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 2px;
   border: 0;
   border-bottom: 2px solid transparent;
-  padding: 13px 1px 14px;
-  margin-bottom: -1px;
-  cursor: pointer;
+  background: none;
+  color: var(--muted);
   white-space: nowrap;
   font-size: 13px;
-  color: var(--muted);
+  cursor: pointer;
 }
-.lib-tab:hover {
+.lib-tab:focus-visible {
+  outline-offset: -3px;
+}
+.lib-tab:hover,
+.lib-tab[aria-pressed='true'] {
   color: var(--text);
 }
-.lib-sort {
-  position: sticky;
-  right: 0;
-  margin-left: auto;
-  padding-left: 12px;
-  padding-right: 8px;
-  background: var(--bg);
-}
-.lib-tab.on {
-  color: var(--text);
+.lib-tab[aria-pressed='true'] {
   border-bottom-color: var(--accent);
 }
-.lib-tab.on > .app-icon {
+.lib-tab[aria-pressed='true'] > .app-icon {
   color: var(--accent);
 }
 .lib-tab .name {
@@ -895,109 +839,157 @@ onBeforeUnmount(deactivate)
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
-.lib-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
+.library-more.el-button {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
 }
-.library-location {
-  min-width: 0;
-  display: flex;
-  align-items: center;
+.library-more.el-button:hover,
+.library-more.el-button:focus-visible {
+  border-color: var(--border);
+  background: var(--bg-elevated);
+}
+.library-menu-location {
+  max-width: min(75vw, 320px);
   gap: 8px;
-  color: var(--faint);
-  font-size: 11px;
 }
-.library-location > span:first-of-type {
-  max-width: 240px;
+.library-menu-location .app-icon,
+.library-menu-location small {
+  flex-shrink: 0;
+}
+.library-menu-location span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
 }
-.source-kind {
-  padding: 1px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
+.library-menu-location small {
+  margin-left: auto;
   font-size: 10px;
-}
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.library-more.el-button {
-  padding: 0 10px;
+  text-transform: uppercase;
 }
 .library-controls {
-  margin-bottom: 22px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin-bottom: 18px;
 }
 .library-browse {
-  display: none;
-}
-.filter-options {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
+  gap: 8px;
 }
-.filter-chips {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 4px;
-  border-radius: 8px;
-  background: var(--bg-elevated);
-}
-.chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 7px 13px;
-  min-height: 33px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  font-size: 12px;
+.result-count {
   color: var(--muted);
-  cursor: pointer;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.chip.on {
-  background: var(--panel-hover);
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
+.inline-filter-controls {
+  flex: 1;
 }
-.chip:hover:not(.on) {
-  color: var(--text);
+.filter-toggle.el-button {
+  margin-left: auto;
+  min-height: 44px;
+  padding: 0 12px;
 }
-.facet-controls {
+.filter-toggle.has-filters {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.filter-count {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  font-variant-numeric: tabular-nums;
+}
+.filter-summary {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.active-filters {
+  display: flex;
   flex-wrap: wrap;
-  margin-left: auto;
-  gap: 10px;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
 }
-.facet-select {
-  width: 148px;
+.active-filters li {
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clear-filters {
   flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
 }
-.sort-select {
-  width: 166px;
-  flex-shrink: 0;
+.clear-filters:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
-.sort-select :deep(.el-select__wrapper) {
-  background: transparent !important;
-  box-shadow: none !important;
+/* Tie scroll locking to the visible drawer when the viewport changes. */
+:global(html:has(.library-filter-drawer.open)) {
+  overflow: hidden;
 }
-.sort-select :deep(.el-select__placeholder) {
-  font-size: 12px;
-  text-align: right;
+:global(.library-filter-drawer.el-drawer) {
+  --el-drawer-padding-primary: 16px;
+  width: min(100%, 560px);
+  max-height: 100dvh;
+  margin-inline: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--bg-elevated);
+}
+:global(.library-filter-drawer .el-drawer__header) {
+  margin-bottom: 0;
+  padding-bottom: 8px;
+  color: var(--text);
+  font-weight: 600;
+}
+:global(.library-filter-drawer .el-drawer__close-btn) {
+  min-width: 44px;
+  min-height: 44px;
+}
+:global(.library-filter-drawer .el-drawer__body) {
+  padding-top: 4px;
+  overscroll-behavior-y: contain;
+}
+:global(.library-filter-drawer .el-drawer__footer) {
+  border-top: 1px solid var(--border-subtle);
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+.filter-drawer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.filter-drawer-actions .el-button {
+  min-height: 44px;
+  min-width: 76px;
+  margin: 0;
 }
 .danger-text {
   color: var(--danger);
@@ -1022,138 +1014,39 @@ onBeforeUnmount(deactivate)
   line-height: 1.7;
   margin: 6px 0 0;
 }
-@media (max-width: 1100px) {
-  .library-location > span:first-of-type {
-    max-width: 130px;
-  }
-  .source-kind {
-    display: none;
-  }
-}
-@media (min-width: 641px) and (max-width: 1100px) {
-  .chip {
-    padding-inline: 9px;
-  }
-  .facet-select {
-    width: 120px;
-  }
-  .sort-select {
-    width: 142px;
+@media (max-width: 860px) {
+  .library-controls {
+    display: grid;
+    gap: 2px;
+    margin-bottom: 14px;
   }
 }
 @media (max-width: 640px) {
   .library-page {
-    padding-top: 16px;
+    padding-top: 14px;
   }
   .library-header {
-    align-items: center;
-    margin-bottom: 12px;
+    margin-bottom: 6px;
   }
-  .library-header .page-description {
-    display: none;
+  .library-switcher {
+    gap: 6px;
+    margin-bottom: 10px;
   }
   .lib-tabs {
-    gap: 18px;
-    margin-bottom: 12px;
+    gap: 12px;
   }
   .lib-tab {
-    min-height: 44px;
-    padding-top: 8px;
-    padding-bottom: 8px;
-  }
-  .lib-toolbar {
-    display: none;
-  }
-  .library-controls {
-    margin-bottom: 14px;
-  }
-  .library-browse {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .result-count {
-    min-width: 0;
-    color: var(--muted);
-    font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
-  }
-  .filter-toggle.el-button {
-    margin-left: auto;
-    min-height: 44px;
-    padding: 0 10px;
-  }
-  .filter-toggle.has-filters {
-    border-color: var(--accent-line);
-    color: var(--accent);
-  }
-  .filter-count {
-    padding: 3px 5px;
-    border-radius: var(--radius-xs);
-    background: var(--accent-soft);
-    font-variant-numeric: tabular-nums;
-  }
-  .library-browse .library-more {
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .filter-options {
-    display: none;
-    margin-top: 8px;
-    padding: 8px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    background: var(--bg-elevated);
-  }
-  .filter-options.expanded {
-    display: grid;
-    gap: 8px;
-  }
-  .filter-chips {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 2px;
-    padding: 0;
-  }
-  .chip {
     padding-inline: 1px;
-    min-height: 44px;
-  }
-  .chip .app-icon {
-    display: none;
-  }
-  .facet-controls {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-left: 0;
-    gap: 8px;
-  }
-  .facet-select,
-  .sort-select {
-    width: 100%;
-  }
-  .sort-select {
-    grid-column: 1 / -1;
-  }
-  .facet-controls :deep(.el-select__wrapper) {
-    min-height: 44px;
-  }
-  .sort-select :deep(.el-select__placeholder) {
-    text-align: left;
+    gap: 5px;
   }
   .add-lib-btn {
-    padding-left: 12px;
-    padding-right: 12px;
-    height: 44px;
+    min-height: 44px;
+    padding-inline: 10px;
   }
 }
 @media (max-width: 640px) and (max-height: 620px) {
   .library-page {
     padding-top: 8px;
-  }
-  .library-header,
-  .lib-tabs {
-    margin-bottom: 6px;
   }
   .library-controls {
     margin-bottom: 8px;

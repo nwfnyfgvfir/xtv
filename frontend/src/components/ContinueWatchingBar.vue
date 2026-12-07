@@ -87,11 +87,7 @@ function progressLabel(item: ContinueWatchingItem): string {
 
 <style scoped>
 .cw-section {
-  margin-bottom: 18px;
-  padding: 2px 12px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  margin-bottom: 14px;
 }
 .cw-header {
   display: flex;
@@ -142,7 +138,7 @@ function progressLabel(item: ContinueWatchingItem): string {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  background: var(--panel);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   scroll-snap-align: start;
@@ -255,8 +251,7 @@ function progressLabel(item: ContinueWatchingItem): string {
 }
 @media (max-width: 640px) {
   .cw-section {
-    padding: 2px 10px 8px;
-    margin-bottom: 12px;
+    margin-bottom: 8px;
   }
   .cw-rail {
     grid-auto-columns: min(248px, 90%);
@@ -270,7 +265,6 @@ function progressLabel(item: ContinueWatchingItem): string {
 }
 @media (max-width: 640px) and (max-height: 620px) {
   .cw-section {
-    padding-bottom: 4px;
     margin-bottom: 6px;
   }
   .cw-link {
