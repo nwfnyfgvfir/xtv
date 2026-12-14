@@ -87,7 +87,7 @@ function progressLabel(item: ContinueWatchingItem): string {
 
 <style scoped>
 .cw-section {
-  margin-bottom: 14px;
+  margin-bottom: 18px;
 }
 .cw-header {
   display: flex;
@@ -127,10 +127,10 @@ function progressLabel(item: ContinueWatchingItem): string {
 .cw-rail {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: min(266px, 90%);
-  gap: 8px;
+  grid-auto-columns: min(298px, 86%);
+  gap: 10px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding-bottom: 6px;
   scrollbar-width: thin;
   scroll-snap-type: inline proximity;
 }
@@ -140,16 +140,26 @@ function progressLabel(item: ContinueWatchingItem): string {
   align-items: center;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   scroll-snap-align: start;
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color var(--dur-2) var(--ease-out),
+    background-color var(--dur-2) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
+}
+.cw-card:hover {
+  border-color: var(--accent-line);
+  background: var(--panel);
+  transform: translateY(-1px);
 }
 .cw-link {
   display: grid;
   align-items: center;
-  grid-template-columns: 78px minmax(0, 1fr);
-  padding: 4px;
-  gap: 8px;
-  border-radius: 8px;
+  grid-template-columns: 102px minmax(0, 1fr);
+  padding: 6px;
+  gap: 10px;
+  border-radius: var(--radius-md);
 }
 .cw-link:focus-visible {
   outline-offset: -2px;
@@ -157,7 +167,7 @@ function progressLabel(item: ContinueWatchingItem): string {
 .cw-poster {
   position: relative;
   aspect-ratio: var(--poster-ratio);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--border-subtle);
@@ -178,8 +188,8 @@ function progressLabel(item: ContinueWatchingItem): string {
 }
 .cw-play-badge {
   position: absolute;
-  left: 4px;
-  bottom: 6px;
+  left: 5px;
+  bottom: 7px;
   width: 22px;
   height: 22px;
   border-radius: 50%;
@@ -187,6 +197,11 @@ function progressLabel(item: ContinueWatchingItem): string {
   place-items: center;
   background: var(--accent);
   color: var(--on-accent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: transform var(--dur-2) var(--ease-out);
+}
+.cw-card:hover .cw-play-badge {
+  transform: scale(1.08);
 }
 .cw-time {
   display: block;
@@ -215,9 +230,10 @@ function progressLabel(item: ContinueWatchingItem): string {
 }
 .cw-name {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-soft);
+  line-height: 1.4;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -251,13 +267,15 @@ function progressLabel(item: ContinueWatchingItem): string {
 }
 @media (max-width: 640px) {
   .cw-section {
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
   .cw-rail {
-    grid-auto-columns: min(248px, 90%);
+    grid-auto-columns: min(262px, 88%);
   }
   .cw-link {
-    grid-template-columns: 66px minmax(0, 1fr);
+    grid-template-columns: 80px minmax(0, 1fr);
+    padding: 5px;
+    gap: 8px;
   }
   .cw-dismiss {
     opacity: 1;

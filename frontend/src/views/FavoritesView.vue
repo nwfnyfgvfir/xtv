@@ -162,50 +162,53 @@ watch(
 
 <template>
   <div class="page">
-    <div class="head">
+    <header class="page-header favorites-header">
       <div>
         <h1 class="page-title">收藏</h1>
-        <p class="muted intro">
-          {{ tab === 'actors' ? '已收藏的演员' : '已收藏的作品' }}
+        <p class="page-description">
+          {{ tab === 'actors' ? '已收藏的演员' : '已收藏的作品'
+          }}<template v-if="!loading && total > 0"> · 共 <span class="num">{{ total }}</span> 项</template>
         </p>
       </div>
-      <el-select
-        v-if="tab === 'media'"
-        :model-value="sort"
-        style="width: 168px"
-        @change="onSortChange"
-      >
-        <el-option
-          v-for="opt in MEDIA_SORT_OPTIONS"
-          :key="opt.value"
-          :label="opt.label"
-          :value="opt.value"
-        />
-      </el-select>
-    </div>
-
-    <div class="tabs" role="tablist" aria-label="收藏分类">
-      <button
-        type="button"
-        role="tab"
-        class="tab"
-        :class="{ active: tab === 'media' }"
-        :aria-selected="tab === 'media'"
-        @click="onTabChange('media')"
-      >
-        作品
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="tab"
-        :class="{ active: tab === 'actors' }"
-        :aria-selected="tab === 'actors'"
-        @click="onTabChange('actors')"
-      >
-        演员
-      </button>
-    </div>
+      <div class="favorites-controls">
+        <div class="tabs" role="tablist" aria-label="收藏分类">
+          <button
+            type="button"
+            role="tab"
+            class="tab"
+            :class="{ active: tab === 'media' }"
+            :aria-selected="tab === 'media'"
+            @click="onTabChange('media')"
+          >
+            作品
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tab"
+            :class="{ active: tab === 'actors' }"
+            :aria-selected="tab === 'actors'"
+            @click="onTabChange('actors')"
+          >
+            演员
+          </button>
+        </div>
+        <el-select
+          v-if="tab === 'media'"
+          class="sort-select"
+          :model-value="sort"
+          aria-label="收藏排序"
+          @change="onSortChange"
+        >
+          <el-option
+            v-for="opt in MEDIA_SORT_OPTIONS"
+            :key="opt.value"
+            :label="opt.label"
+            :value="opt.value"
+          />
+        </el-select>
+      </div>
+    </header>
 
     <template v-if="tab === 'media'">
       <SkeletonGrid v-if="loading && !mediaItems.length" />
@@ -238,27 +241,23 @@ watch(
 </template>
 
 <style scoped>
-.head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-4);
+.favorites-header {
   flex-wrap: wrap;
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-6);
 }
-.intro {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-sm);
+.favorites-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
-/* Segmented control: one pill, two states, gold marks the active one. */
 .tabs {
   display: inline-flex;
   gap: var(--space-1);
   padding: var(--space-1);
-  margin-bottom: var(--space-5);
   border-radius: var(--radius-full);
-  background: var(--panel);
-  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
 }
 .tab {
   border: none;
@@ -266,10 +265,10 @@ watch(
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: 500;
-  padding: var(--space-2) var(--space-4);
+  padding: 0 var(--space-4);
   border-radius: var(--radius-full);
   cursor: pointer;
-  min-height: 34px;
+  min-height: 36px;
   transition:
     color var(--dur-2) var(--ease-out),
     background-color var(--dur-2) var(--ease-out);
@@ -282,6 +281,9 @@ watch(
   background: var(--accent-soft);
   font-weight: 600;
 }
+.sort-select {
+  width: 168px;
+}
 .actor-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
@@ -292,6 +294,17 @@ watch(
   font-size: var(--text-sm);
 }
 @media (max-width: 640px) {
+  .favorites-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .tab {
+    min-height: 44px;
+  }
+  .sort-select {
+    flex: 1 1 150px;
+    width: auto;
+  }
   .actor-grid {
     grid-template-columns: repeat(3, 1fr);
     gap: var(--space-4) var(--space-2);

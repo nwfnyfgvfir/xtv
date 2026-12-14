@@ -200,7 +200,12 @@ onMounted(() => {
   display: flex;
   gap: var(--space-5);
   align-items: center;
+  padding: 22px 24px;
   margin-bottom: var(--space-6);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
   flex-wrap: wrap;
 }
 .avatar {

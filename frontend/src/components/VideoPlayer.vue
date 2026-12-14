@@ -4,9 +4,11 @@ import Artplayer from 'artplayer'
 import { putProgress, startPlaybackSession } from '@/api/media'
 import type { PlaybackSession, ProgressUpdate, SubtitleTrack } from '@/api/types'
 import { useAuth } from '@/composables/useAuth'
+import { useTheme } from '@/composables/useTheme'
 import { formatTime } from '@/utils/format'
 
 const { authHeader } = useAuth()
+const { currentTheme } = useTheme()
 
 const props = withDefaults(
   defineProps<{
@@ -505,8 +507,7 @@ function create() {
   player = new Artplayer({
     container: containerRef.value,
     url: props.src,
-    // Matches --gold-500 / --accent (oklch(79.5% 0.13 82)).
-    theme: '#e6b34f',
+    theme: currentTheme.value.preview.accent,
     autoplay: false,
     autoSize: false,
     autoMini: false,
@@ -737,6 +738,10 @@ watch(
     ] as const,
   () => create(),
 )
+
+watch(currentTheme, (next) => {
+  if (player) player.theme = next.preview.accent
+})
 </script>
 
 <template>

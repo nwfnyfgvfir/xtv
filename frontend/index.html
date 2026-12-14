@@ -1,10 +1,38 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark" data-scheme="dark" data-density="comfortable">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f1416" />
     <title>TV影院</title>
+    <script>
+      ;(function () {
+        try {
+          var themes = {
+            dark: { scheme: 'dark', color: '#0f1416' },
+            cinema: { scheme: 'dark', color: '#110e0c' },
+            midnight: { scheme: 'dark', color: '#0b101b' },
+            sakura: { scheme: 'dark', color: '#140f13' },
+            light: { scheme: 'light', color: '#edf2ee' },
+            paper: { scheme: 'light', color: '#f3ede3' },
+          }
+          var saved = localStorage.getItem('tv-theme')
+          var id = saved && themes[saved] ? saved : 'dark'
+          var meta = themes[id]
+          var root = document.documentElement
+          root.setAttribute('data-theme', id)
+          root.setAttribute('data-scheme', meta.scheme)
+          root.style.colorScheme = meta.scheme
+          var tag = document.querySelector('meta[name="theme-color"]')
+          if (tag) tag.setAttribute('content', meta.color)
+          var density = localStorage.getItem('tv-density')
+          if (density === 'compact' || density === 'comfortable' || density === 'spacious') {
+            root.setAttribute('data-density', density)
+          }
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

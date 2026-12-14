@@ -40,30 +40,33 @@ const caption = computed(() => props.number || props.title || '')
   gap: 16px;
   padding: 18px;
   overflow: hidden;
-  background: hsl(var(--mono-hue), 12%, 19%);
-  color: #d0ddd6;
+  background:
+    radial-gradient(circle at 30% 20%, var(--accent-soft), transparent 65%),
+    hsl(var(--mono-hue), var(--placeholder-s), var(--placeholder-l));
+  color: var(--placeholder-fg);
 }
 .cover-placeholder::before {
   content: '';
   position: absolute;
-  inset: 15px;
-  border: 1px solid #e1f0e214;
-  border-radius: 4px;
+  inset: 14px;
+  border: 1px solid var(--placeholder-frame);
+  border-radius: 5px;
 }
 .cover-placeholder::after {
   content: '';
   width: 30px;
   height: 2px;
-  background: #d5eee330;
+  border-radius: 2px;
+  background: var(--placeholder-bar);
   position: absolute;
-  bottom: 35px;
+  bottom: 34px;
 }
 .glyph {
   position: relative;
   font-family: var(--font-display);
   font-size: 48px;
-  font-weight: 400;
-  opacity: 0.8;
+  font-weight: 500;
+  opacity: 0.86;
   line-height: 1;
 }
 .lg .glyph {
@@ -75,10 +78,10 @@ const caption = computed(() => props.number || props.title || '')
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: #b5c8bd;
+  color: var(--placeholder-muted);
 }
 .lg {
-  border-radius: 12px;
+  border-radius: var(--radius-card);
 }
 .xs {
   gap: 0;

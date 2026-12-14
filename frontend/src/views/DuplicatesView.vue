@@ -181,13 +181,12 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page" :class="{ 'has-bar': selectedCount > 0 }">
-    <div class="head">
+  <div class="page duplicates-page" :class="{ 'has-bar': selectedCount > 0 }">
+    <header class="page-header duplicates-header">
       <div>
         <h1 class="page-title">重复影片</h1>
-        <p class="muted intro">
-          按文件标识聚合（忽略大小写）。共
-          <strong>{{ total }}</strong> 组
+        <p class="page-description">
+          按文件标识聚合（忽略大小写），共 <strong class="num">{{ total }}</strong> 组
         </p>
       </div>
       <div class="head-actions">
@@ -202,7 +201,7 @@ onMounted(() => {
         <el-button @click="onSearch">搜索</el-button>
         <el-button :loading="loading" @click="load">刷新</el-button>
       </div>
-    </div>
+    </header>
 
     <div v-if="loading && !groups.length" class="muted empty">加载中…</div>
     <div v-else-if="!groups.length" class="muted empty">未发现重复（按番号）</div>
@@ -278,32 +277,33 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.page {
-  padding-bottom: 24px;
+.duplicates-page.has-bar {
+  padding-bottom: 104px;
 }
-.page.has-bar {
-  padding-bottom: 96px;
-}
-.head {
-  display: flex;
+.duplicates-header {
   flex-wrap: wrap;
-  gap: var(--space-3) var(--space-4);
-  align-items: flex-end;
-  justify-content: space-between;
   margin-bottom: var(--space-6);
-}
-.intro {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-sm);
 }
 .head-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-2);
   align-items: center;
+  flex-shrink: 0;
 }
-.search {
-  width: min(220px, 100%);
+.head-actions .search {
+  width: 220px;
+  flex: 0 1 220px;
+}
+@media (max-width: 640px) {
+  .head-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .head-actions .search {
+    width: 100%;
+    flex: 1 1 100%;
+  }
 }
 .empty {
   padding: var(--space-12) var(--space-3);
@@ -352,6 +352,10 @@ onMounted(() => {
   align-items: center;
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.row:hover {
+  background: var(--panel-hover);
 }
 .row:last-child {
   border-bottom: none;
@@ -432,14 +436,27 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   padding: var(--space-3) var(--space-4);
-  background: color-mix(in oklab, var(--panel) 92%, transparent);
+  background: color-mix(in oklab, var(--panel) 94%, transparent);
   border-top: 1px solid var(--border);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 @media (min-width: 861px) {
   .action-bar {
-    bottom: 0;
+    left: calc(224px + var(--gutter));
+    right: var(--gutter);
+    bottom: 20px;
+    width: fit-content;
+    margin: 0 auto;
+    padding: 10px 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-lg);
+  }
+}
+@media (max-width: 1100px) and (min-width: 861px) {
+  .action-bar {
+    left: calc(190px + var(--gutter));
   }
 }
 </style>

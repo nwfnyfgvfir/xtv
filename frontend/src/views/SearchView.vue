@@ -202,28 +202,32 @@ watch(
 
 <template>
   <div class="page search-page">
-    <h1 class="page-title">搜索</h1>
-
-    <div class="tabs" role="group" aria-label="搜索类型">
-      <button
-        type="button"
-        class="tab"
-        :class="{ on: tab === 'media' }"
-        :aria-pressed="tab === 'media'"
-        @click="onTabChange('media')"
-      >
-        媒体
-      </button>
-      <button
-        type="button"
-        class="tab"
-        :class="{ on: tab === 'actors' }"
-        :aria-pressed="tab === 'actors'"
-        @click="onTabChange('actors')"
-      >
-        演员
-      </button>
-    </div>
+    <header class="page-header search-header">
+      <div>
+        <h1 class="page-title">搜索</h1>
+        <p class="page-description">按番号、标题、文件名或演员名快速检索媒体库。</p>
+      </div>
+      <div class="tabs" role="group" aria-label="搜索类型">
+        <button
+          type="button"
+          class="tab"
+          :class="{ on: tab === 'media' }"
+          :aria-pressed="tab === 'media'"
+          @click="onTabChange('media')"
+        >
+          媒体
+        </button>
+        <button
+          type="button"
+          class="tab"
+          :class="{ on: tab === 'actors' }"
+          :aria-pressed="tab === 'actors'"
+          @click="onTabChange('actors')"
+        >
+          演员
+        </button>
+      </div>
+    </header>
 
     <form class="search-form" role="search" @submit.prevent="onSearch">
       <div class="search-entry">
@@ -236,7 +240,6 @@ watch(
           :placeholder="tab === 'actors' ? '演员名' : '番号 / 标题 / 文件名'"
         />
       </div>
-      <el-button class="submit-search" type="primary" native-type="submit">搜索</el-button>
       <div v-if="tab === 'media'" class="search-options">
         <el-select
           v-model="libraryId"
@@ -255,6 +258,7 @@ watch(
           />
         </el-select>
       </div>
+      <el-button class="submit-search" type="primary" native-type="submit">搜索</el-button>
     </form>
 
     <section v-if="searched" aria-label="搜索结果" :aria-busy="loading">
@@ -286,28 +290,29 @@ watch(
 </template>
 
 <style scoped>
-.page-title {
-  margin-bottom: var(--space-4);
+.search-header {
+  margin-bottom: 22px;
+  flex-wrap: wrap;
 }
 .tabs {
   display: inline-flex;
   gap: var(--space-1);
-  margin-bottom: var(--space-4);
   padding: var(--space-1);
   border-radius: var(--radius-full);
-  border: 1px solid var(--border);
-  background: var(--panel);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
 }
 .tab {
   border: none;
   background: transparent;
   color: var(--muted);
-  padding: var(--space-2) var(--space-4);
+  padding: 0 var(--space-4);
   border-radius: var(--radius-full);
   cursor: pointer;
   font-size: var(--text-sm);
   font-weight: 500;
-  min-height: 44px;
+  min-height: 36px;
   transition:
     color var(--dur-2) var(--ease-out),
     background-color var(--dur-2) var(--ease-out);
@@ -321,27 +326,37 @@ watch(
   font-weight: 600;
 }
 .search-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
-  max-width: 660px;
-  margin-bottom: var(--space-5);
+  max-width: 980px;
+  padding: 10px;
+  margin-bottom: var(--space-6);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
 }
 .search-entry {
   display: flex;
+  flex: 1 1 280px;
   align-items: center;
   gap: 10px;
   min-width: 0;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 13px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
+  background: var(--bg);
   color: var(--muted);
+  transition:
+    border-color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
 }
 .search-entry:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 .search-entry input {
   width: 100%;
@@ -361,18 +376,24 @@ watch(
 }
 .submit-search.el-button {
   min-height: 44px;
+  padding: 0 22px;
+  flex-shrink: 0;
 }
 .search-options {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: repeat(2, minmax(0, 174px));
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 1 auto;
+}
+.search-options :deep(.el-select) {
+  width: 156px;
 }
 .search-options :deep(.el-select__wrapper) {
   min-height: 44px;
+  background: var(--bg) !important;
 }
 .result-count {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   color: var(--muted);
   font-size: var(--text-sm);
 }
@@ -381,12 +402,31 @@ watch(
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: var(--space-6) var(--space-4);
 }
+@media (max-width: 780px) {
+  .search-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .search-options :deep(.el-select) {
+    width: 100%;
+  }
+  .submit-search.el-button {
+    width: 100%;
+  }
+}
 @media (max-width: 640px) {
+  .tab {
+    min-height: 44px;
+  }
+  .search-form {
+    padding: 8px;
+  }
+  .search-entry {
+    flex: 1 1 100%;
+  }
   .search-entry input {
     font-size: 16px;
-  }
-  .search-options {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .actor-grid {
     grid-template-columns: repeat(3, 1fr);

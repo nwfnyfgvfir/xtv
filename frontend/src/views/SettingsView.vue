@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   cleanupImageBackups,
@@ -17,9 +17,11 @@ import { formatFileSize } from '@/utils/format'
 import { APP_VERSION } from '@/utils/version'
 import AppIcon from '@/components/AppIcon.vue'
 import LibraryOrderList from '@/components/LibraryOrderList.vue'
+import ThemeGallery from '@/components/ThemeGallery.vue'
 import { useAuth } from '@/composables/useAuth'
 import { normalizeScrapeSource, scrapeSources } from '@/utils/scrapeSources'
 
+const route = useRoute()
 const router = useRouter()
 const { isAuthenticated } = useAuth()
 const appVersion = APP_VERSION
@@ -94,12 +96,21 @@ watch(activeSection, (section) => {
   if (section === 'images') void refreshImageBackups()
 })
 const sections = [
+  { id: 'appearance', label: '外观主题', icon: 'palette' },
   { id: 'libraries', label: '媒体库', icon: 'folder' },
   { id: 'metadata', label: '刮削来源', icon: 'server' },
   { id: 'translation', label: '自动翻译', icon: 'translate' },
   { id: 'images', label: '图片设置', icon: 'image' },
   { id: 'system', label: '系统状态', icon: 'shield' },
 ] as const
+function applyRouteSection(raw: unknown) {
+  const section = typeof raw === 'string' ? raw : ''
+  if (sections.some((item) => item.id === section)) {
+    activeSection.value = section
+  }
+}
+applyRouteSection(route.query.section)
+watch(() => route.query.section, applyRouteSection)
 const isDirty = computed(
   () => Boolean(initialSnapshot.value) && JSON.stringify(form.value) !== initialSnapshot.value,
 )
@@ -554,22 +565,16 @@ onBeforeUnmount(() => {
         <h1 class="page-title">设置</h1>
         <p class="page-description">媒体库、刮削与翻译，一处管理。</p>
       </div>
-      <el-button type="primary" :loading="saving" :disabled="pageLoading || !settings" @click="save"
+      <el-button
+        v-if="activeSection !== 'appearance' || isDirty"
+        type="primary"
+        :loading="saving"
+        :disabled="pageLoading || !settings"
+        @click="save"
         ><AppIcon name="check" :size="16" />保存设置</el-button
       >
     </header>
-    <div v-if="pageLoading" class="settings-loading" role="status">
-      <div />
-      <div />
-      <div />
-      <p>正在读取配置…</p>
-    </div>
-    <div v-else-if="!settings" class="settings-error">
-      <AppIcon name="server" :size="32" />
-      <p>暂时无法读取设置</p>
-      <el-button @click="load">重新加载</el-button>
-    </div>
-    <div v-else class="settings-layout">
+    <div class="settings-layout">
       <nav class="settings-navigation" aria-label="设置分类">
         <button
           v-for="section in sections"
@@ -583,6 +588,31 @@ onBeforeUnmount(() => {
         </button>
       </nav>
       <div class="settings-content" :inert="saving">
+        <section
+          v-show="activeSection === 'appearance'"
+          class="settings-panel"
+          aria-labelledby="appearance-heading"
+        >
+          <header class="panel-heading">
+            <div>
+              <h2 id="appearance-heading">外观主题</h2>
+              <p>选择界面色调、排版气质与封面排布密度，随时切换即刻生效。</p>
+            </div>
+          </header>
+          <ThemeGallery />
+        </section>
+        <div v-if="activeSection !== 'appearance' && pageLoading" class="settings-loading" role="status">
+          <div />
+          <div />
+          <div />
+          <p>正在读取配置…</p>
+        </div>
+        <div v-else-if="activeSection !== 'appearance' && !settings" class="settings-error">
+          <AppIcon name="server" :size="32" />
+          <p>暂时无法读取设置</p>
+          <el-button @click="load">重新加载</el-button>
+        </div>
+        <template v-if="settings">
         <section
           v-show="activeSection === 'metadata'"
           class="settings-panel"
@@ -1120,7 +1150,7 @@ onBeforeUnmount(() => {
             <code>LOG_LEVEL</code> / <code>DEBUG</code> 环境变量。
           </p>
         </section>
-        <footer class="save-bar">
+        <footer v-if="activeSection !== 'appearance' || isDirty" class="save-bar">
           <span :class="{ dirty: isDirty }"
             ><i v-if="isDirty" />{{
               isDirty
@@ -1133,6 +1163,7 @@ onBeforeUnmount(() => {
             ><AppIcon name="check" :size="15" />保存设置</el-button
           >
         </footer>
+        </template>
       </div>
     </div>
     <el-dialog
@@ -1169,37 +1200,60 @@ onBeforeUnmount(() => {
 .leave-actions > .el-button {
   min-height: 44px;
 }
+.settings-page {
+  max-width: 1180px;
+}
 .settings-layout {
   display: grid;
-  grid-template-columns: 174px minmax(0, 1fr);
-  gap: 30px;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: 28px;
   align-items: start;
 }
 .settings-navigation {
   display: grid;
-  gap: 5px;
+  gap: 4px;
   position: sticky;
-  top: 108px;
+  top: 98px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
 }
 .settings-navigation button {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 11px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  min-height: 43px;
+  min-height: 42px;
   padding: 0 13px;
   text-align: left;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
 }
 .settings-navigation button.active {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+.settings-navigation button.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
 }
 .settings-navigation button:hover:not(.active) {
   background: var(--panel-hover);
@@ -1721,15 +1775,22 @@ onBeforeUnmount(() => {
   }
   .settings-navigation {
     display: flex;
-    gap: 3px;
+    gap: 4px;
     overflow-x: auto;
     scrollbar-width: none;
     position: sticky;
     top: 68px;
     background: var(--bg);
-    padding: 6px 0;
+    border: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 8px 0;
     z-index: 8;
     margin: -4px 0 0;
+  }
+  .settings-navigation button.active::before {
+    display: none;
   }
   .settings-navigation button {
     flex-shrink: 0;

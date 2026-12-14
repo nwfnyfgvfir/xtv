@@ -97,24 +97,33 @@ watch(
 
 <template>
   <div class="page">
-    <h1 class="page-title">演员</h1>
-    <div class="bar">
-      <el-input v-model="q" placeholder="搜索演员" clearable @keyup.enter="onSearch" />
-      <el-select
-        class="sort-select"
-        :model-value="sort"
-        size="default"
-        @change="onSortChange"
-      >
-        <el-option
-          v-for="opt in ACTOR_SORT_OPTIONS"
-          :key="opt.value"
-          :label="opt.label"
-          :value="opt.value"
-        />
-      </el-select>
-      <el-button type="primary" :loading="loading" @click="onSearch">搜索</el-button>
-    </div>
+    <header class="page-header actors-header">
+      <div>
+        <h1 class="page-title">演员</h1>
+        <p class="page-description">
+          <template v-if="!loading && total > 0">共 <span class="num">{{ total }}</span> 位演员</template>
+          <template v-else>浏览已刮削影片中的全部出演演员</template>
+        </p>
+      </div>
+      <div class="bar">
+        <el-input v-model="q" placeholder="搜索演员姓名" clearable @keyup.enter="onSearch" />
+        <el-select
+          class="sort-select"
+          :model-value="sort"
+          size="default"
+          aria-label="演员排序"
+          @change="onSortChange"
+        >
+          <el-option
+            v-for="opt in ACTOR_SORT_OPTIONS"
+            :key="opt.value"
+            :label="opt.label"
+            :value="opt.value"
+          />
+        </el-select>
+        <el-button type="primary" :loading="loading" @click="onSearch">搜索</el-button>
+      </div>
+    </header>
     <SkeletonGrid v-if="loading && !items.length" variant="actor" :count="12" />
     <div v-else-if="items.length" class="grid">
       <ActorCard
@@ -133,14 +142,19 @@ watch(
 </template>
 
 <style scoped>
-.page-title {
-  margin-bottom: var(--space-5);
+.actors-header {
+  flex-wrap: wrap;
+  margin-bottom: var(--space-6);
 }
 .bar {
   display: flex;
-  gap: var(--space-3);
-  max-width: 640px;
-  margin-bottom: var(--space-6);
+  gap: 8px;
+  width: min(560px, 100%);
+  padding: 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
   flex-wrap: wrap;
   align-items: center;
 }
@@ -148,8 +162,12 @@ watch(
   flex: 1 1 180px;
   min-width: 0;
 }
+.bar :deep(.el-input__wrapper),
+.bar :deep(.el-select__wrapper) {
+  background: var(--bg) !important;
+}
 .sort-select {
-  width: 168px;
+  width: 158px;
   flex: 0 0 auto;
 }
 .grid {
@@ -157,27 +175,32 @@ watch(
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: var(--space-6) var(--space-4);
 }
+@media (max-width: 780px) {
+  .bar {
+    width: 100%;
+  }
+}
 @media (max-width: 640px) {
   .bar {
-    max-width: none;
-    width: 100%;
+    padding: 8px;
   }
   .bar :deep(.el-input) {
     flex: 1 1 100%;
   }
-  .bar :deep(.el-input__wrapper) {
-    min-height: 40px;
+  .bar :deep(.el-input__wrapper),
+  .bar :deep(.el-select__wrapper) {
+    min-height: 44px;
     font-size: 16px;
   }
   .sort-select {
-    flex: 1 1 calc(50% - 5px);
+    flex: 1 1 calc(50% - 4px);
     width: auto;
     min-width: 0;
   }
   .bar .el-button {
     flex: 1 1 auto;
     width: 100%;
-    min-height: 40px;
+    min-height: 44px;
   }
   .grid {
     grid-template-columns: repeat(3, 1fr);

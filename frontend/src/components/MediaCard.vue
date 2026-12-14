@@ -124,15 +124,33 @@ async function toggleFav(e: Event) {
 }
 .card-link {
   display: block;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-card);
 }
 .poster {
   position: relative;
   overflow: hidden;
   aspect-ratio: var(--poster-ratio);
   background: var(--bg-elevated);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   isolation: isolate;
+  box-shadow: var(--shadow-sm);
+  transition:
+    transform var(--dur-3) var(--ease-out),
+    box-shadow var(--dur-3) var(--ease-out);
+}
+.poster::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--poster-ring);
+  pointer-events: none;
+  z-index: 2;
+}
+.card-link:hover .poster,
+.card-link:focus-visible .poster {
+  transform: translateY(-3px);
+  box-shadow: var(--poster-hover-shadow);
 }
 .poster > img {
   position: absolute;
@@ -153,24 +171,27 @@ async function toggleFav(e: Event) {
 .tag-pending,
 .poster-score {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   font-size: 10px;
   font-weight: 600;
   padding: 3px 7px;
-  line-height: 1.5;
-  border-radius: 4px;
-  color: #f0f7f3;
-  background: #0d171cba;
+  line-height: 1.45;
+  border-radius: 5px;
+  color: var(--poster-badge-fg);
+  background: var(--poster-badge-bg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 .tag-sub {
   top: 9px;
   left: 9px;
-  color: #b4f5d7;
+  color: var(--poster-sub-fg);
+  background: var(--poster-sub-bg);
 }
 .tag-pending {
   bottom: 9px;
   left: 9px;
-  font-weight: 400;
+  font-weight: 500;
 }
 .poster-score {
   right: 9px;
@@ -181,29 +202,33 @@ async function toggleFav(e: Event) {
   font-variant-numeric: tabular-nums;
 }
 .poster-score :deep(svg) {
-  color: #e6c68d;
-  fill: #e6c68d;
+  color: var(--poster-score-fg);
+  fill: var(--poster-score-fg);
 }
 .hover-action {
   position: absolute;
-  z-index: 3;
+  z-index: 4;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -40%);
   opacity: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   white-space: nowrap;
-  color: #f2fff8;
-  background: #10241edb;
-  border: 1px solid #ffffff26;
-  padding: 9px 14px;
-  border-radius: 7px;
+  color: var(--poster-hover-fg);
+  background: var(--poster-hover-bg);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--shadow-md);
   transition:
-    opacity var(--dur-2),
-    transform var(--dur-2);
+    opacity var(--dur-2) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
 }
 .card-link:hover .hover-action,
 .card-link:focus-visible .hover-action {
@@ -214,7 +239,7 @@ async function toggleFav(e: Event) {
   position: absolute;
   right: 0;
   top: 0;
-  z-index: 4;
+  z-index: 5;
   display: grid;
   place-items: center;
   width: 48px;
@@ -226,20 +251,24 @@ async function toggleFav(e: Event) {
   opacity: 0;
   cursor: pointer;
   touch-action: manipulation;
-  transition: opacity var(--dur-2);
+  transition: opacity var(--dur-2) var(--ease-out);
 }
 .fav-badge {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  background: #102027c9;
-  color: #e8f1ec;
+  background: var(--poster-fav-bg);
+  color: var(--poster-fav-fg);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   pointer-events: none;
   transition:
-    color var(--dur-2),
-    background-color var(--dur-2);
+    color var(--dur-2) var(--ease-out),
+    background-color var(--dur-2) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
 }
 .card:hover .fav,
 .card:focus-within .fav,
@@ -248,12 +277,13 @@ async function toggleFav(e: Event) {
   opacity: 1;
 }
 .fav:hover .fav-badge {
-  background: #173b30;
-  color: #b2efd0;
+  background: var(--poster-fav-active-bg);
+  color: var(--poster-fav-active-fg);
+  transform: scale(1.08);
 }
 .fav.on .fav-badge {
-  color: #b2efd0;
-  background: #16362be6;
+  color: var(--poster-fav-active-fg);
+  background: var(--poster-fav-active-bg);
 }
 .fav.on :deep(svg) {
   fill: currentColor;
@@ -271,8 +301,8 @@ async function toggleFav(e: Event) {
 .fav-spin {
   width: 14px;
   height: 14px;
-  border: 2px solid #b2efd044;
-  border-top-color: #b2efd0;
+  border: 2px solid color-mix(in oklab, var(--poster-fav-active-fg) 35%, transparent);
+  border-top-color: var(--poster-fav-active-fg);
   border-radius: 50%;
   animation: fav-spin 0.7s linear infinite;
 }
@@ -282,13 +312,14 @@ async function toggleFav(e: Event) {
   }
 }
 .meta {
-  padding: 9px 1px 0;
+  padding: 10px 2px 0;
 }
 .media-number {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-mono);
+  font-weight: 500;
 }
 .title {
   color: var(--text);
@@ -302,6 +333,7 @@ async function toggleFav(e: Event) {
   overflow: hidden;
   overflow-wrap: anywhere;
   margin: 0;
+  transition: color var(--dur-1) var(--ease-out);
 }
 .card-link:hover .title {
   color: var(--accent);
@@ -312,7 +344,7 @@ async function toggleFav(e: Event) {
   gap: 5px;
   color: var(--muted);
   font-size: 11px;
-  margin: 4px 0 0;
+  margin: 5px 0 0;
   white-space: nowrap;
 }
 @media (hover: none), (any-pointer: coarse) {

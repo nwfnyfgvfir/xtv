@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useAuth } from '@/composables/useAuth'
 import { safeRedirectPath } from '@/router'
 import { getErrorMessage } from '@/utils/errors'
@@ -28,11 +29,14 @@ async function onSubmit() {
 
 <template>
   <div class="login-page">
+    <div class="login-theme">
+      <ThemeSwitcher :show-settings-link="false" />
+    </div>
     <div class="card">
       <div class="brand">
-        <span class="brand-mark">TV</span>
+        <span class="brand-mark">tv<span>·</span></span>
         <span class="brand-divider" aria-hidden="true" />
-        <span class="brand-sub">影院</span>
+        <span class="brand-sub">私人影音库<small>YOUR PRIVATE COLLECTION</small></span>
       </div>
       <h1 class="login-title">登录</h1>
       <p class="muted login-hint">
@@ -59,49 +63,77 @@ async function onSubmit() {
 
 <style scoped>
 .login-page {
+  position: relative;
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: 100vh;
+  min-height: 100dvh;
   padding: var(--space-6) var(--gutter);
 }
+.login-theme {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: var(--z-sticky);
+}
 .card {
-  width: min(400px, 100%);
+  position: relative;
+  overflow: hidden;
+  width: min(410px, 100%);
   padding: var(--space-10) var(--space-8) var(--space-8);
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
 }
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 30%, transparent));
+}
 .brand {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 14px;
   margin-bottom: var(--space-8);
 }
 .brand-mark {
-  font-family: var(--font-serif);
-  font-size: 30px;
-  font-weight: 500;
+  font-family: var(--font-display);
+  font-size: 38px;
+  font-weight: 700;
   line-height: 1;
-  letter-spacing: var(--tracking-tight);
+  letter-spacing: -0.07em;
+  color: var(--text);
+}
+.brand-mark > span {
   color: var(--accent);
 }
 .brand-divider {
   width: 1px;
-  height: 20px;
-  background: var(--accent-line);
+  height: 24px;
+  background: var(--border-strong);
 }
 .brand-sub {
   font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-soft);
+}
+.brand-sub small {
+  display: block;
+  margin-top: 3px;
+  font-size: 7px;
   font-weight: 500;
-  letter-spacing: var(--tracking-widest);
-  color: var(--muted);
+  letter-spacing: 0.12em;
+  color: var(--faint);
 }
 .login-title {
   margin: 0;
+  font-family: var(--font-display);
   font-size: var(--text-xl);
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: var(--tracking-tight);
   color: var(--text);
 }

@@ -774,12 +774,9 @@ onBeforeUnmount(() => compactFilterViewport.removeEventListener('change', onFilt
   font-size: 12px;
   line-height: 1.7;
 }
-.library-page {
-  padding-top: 28px;
-}
 .library-header {
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 .add-lib-btn {
   flex-shrink: 0;
@@ -811,7 +808,11 @@ onBeforeUnmount(() => compactFilterViewport.removeEventListener('change', onFilt
   color: var(--muted);
   white-space: nowrap;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
 }
 .lib-tab:focus-visible {
   outline-offset: -3px;
@@ -822,6 +823,7 @@ onBeforeUnmount(() => compactFilterViewport.removeEventListener('change', onFilt
 }
 .lib-tab[aria-pressed='true'] {
   border-bottom-color: var(--accent);
+  font-weight: 600;
 }
 .lib-tab[aria-pressed='true'] > .app-icon {
   color: var(--accent);
@@ -835,9 +837,16 @@ onBeforeUnmount(() => compactFilterViewport.removeEventListener('change', onFilt
   padding: 1px 6px;
   background: var(--panel-hover);
   color: var(--faint);
-  border-radius: 4px;
+  border-radius: var(--radius-full);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+.lib-tab[aria-pressed='true'] .count {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .library-more.el-button {
   width: 44px;
@@ -874,18 +883,26 @@ onBeforeUnmount(() => compactFilterViewport.removeEventListener('change', onFilt
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 18px;
-  margin-bottom: 18px;
+  gap: 10px 14px;
+  margin-bottom: 22px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
 }
 .library-browse {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border-subtle);
 }
 .result-count {
-  color: var(--muted);
+  color: var(--text-soft);
   font-size: var(--text-xs);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1017,8 +1034,17 @@ onBeforeUnmount(() => compactFilterViewport.removeEventListener('change', onFilt
 @media (max-width: 860px) {
   .library-controls {
     display: grid;
-    gap: 2px;
+    gap: 4px;
     margin-bottom: 14px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .library-browse {
+    padding-right: 0;
+    border-right: 0;
   }
 }
 @media (max-width: 640px) {

@@ -3,15 +3,14 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import TaskPanel from '@/components/TaskPanel.vue'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { refreshTasks, startTaskPolling, stopTaskPolling, useTasks } from '@/composables/useTasks'
 import { setupAuthInterceptor, useAuth } from '@/composables/useAuth'
-import { useTheme } from '@/composables/useTheme'
 import { logoutToLogin } from '@/router'
 import { APP_VERSION } from '@/utils/version'
 
 const route = useRoute()
 const router = useRouter()
-const { theme, toggle } = useTheme()
 const { authEnabled, isAuthenticated, ready } = useAuth()
 const { activeTasks, panelOpen } = useTasks()
 const navigating = ref(false)
@@ -154,15 +153,7 @@ function onSearch() {
               activeTasks.length
             }}</span>
           </button>
-          <button
-            class="icon-button"
-            type="button"
-            :aria-label="theme === 'dark' ? '切换到亮色' : '切换到暗色'"
-            :title="theme === 'dark' ? '切换到亮色' : '切换到暗色'"
-            @click="toggle"
-          >
-            <AppIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="19" />
-          </button>
+          <ThemeSwitcher />
           <button
             v-if="authEnabled && isAuthenticated"
             class="icon-button"
@@ -207,27 +198,35 @@ function onSearch() {
 .sidebar {
   position: fixed;
   inset: 0 auto 0 0;
-  width: 220px;
+  width: 224px;
   display: flex;
   flex-direction: column;
-  padding: 32px 18px 22px;
-  background: var(--bg-elevated);
+  padding: 28px 16px 20px;
+  background: var(--sidebar-bg);
   border-right: 1px solid var(--border-subtle);
   z-index: var(--z-nav);
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 10px;
-  margin-bottom: 53px;
+  padding: 6px 10px;
+  margin-bottom: 30px;
+  border-radius: var(--radius-md);
+  transition: background-color var(--dur-2) var(--ease-out);
+}
+.brand:hover {
+  background: var(--panel-hover);
 }
 .brand-mark,
 .mobile-brand {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 37px;
-  letter-spacing: -0.075em;
+  font-size: 36px;
+  letter-spacing: -0.07em;
   line-height: 1;
   color: var(--text);
 }
@@ -243,34 +242,38 @@ function onSearch() {
 .brand-text small {
   display: block;
   font-size: 7px;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.11em;
   color: var(--faint);
   margin-top: 5px;
-  font-weight: 400;
+  font-weight: 500;
   white-space: nowrap;
 }
 .nav-label {
-  margin: 0 14px 12px;
+  margin: 0 12px 10px;
   color: var(--faint);
   font-size: 11px;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 .side-navigation {
   display: grid;
-  gap: 7px;
+  gap: 5px;
 }
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 13px;
-  min-height: 45px;
-  padding: 0 14px;
-  border-radius: 8px;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 13px;
+  font-weight: 500;
   transition:
-    background-color var(--dur-2),
-    color var(--dur-2);
+    background-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out);
 }
 .nav-item:hover {
   color: var(--text);
@@ -281,24 +284,35 @@ function onSearch() {
   background: var(--accent-soft);
   font-weight: 600;
 }
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
 .active-indicator {
   margin-left: auto;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
 }
 .sidebar-bottom {
   margin-top: auto;
   display: grid;
-  gap: 22px;
+  gap: 16px;
 }
 .sidebar-note {
   border-top: 1px solid var(--border-subtle);
-  padding: 20px 14px 0;
+  padding: 16px 12px 0;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   color: var(--faint);
   font-size: 11px;
 }
@@ -307,49 +321,62 @@ function onSearch() {
   font-family: var(--font-mono);
   font-size: 10px;
   margin-top: 2px;
+  color: var(--muted);
 }
 .with-navigation .app-content {
-  margin-left: 220px;
+  margin-left: 224px;
 }
 .topbar {
-  height: 78px;
+  height: 74px;
   padding: 0 var(--gutter);
   display: flex;
   align-items: center;
-  gap: 26px;
+  gap: 20px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg);
+  background: var(--topbar-bg);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out);
 }
 .breadcrumb {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   font-size: 12px;
   color: var(--faint);
   white-space: nowrap;
 }
 .breadcrumb > span:last-child {
   color: var(--text-soft);
+  font-weight: 500;
 }
 .global-search {
   margin-left: auto;
-  width: min(380px, 42vw);
+  width: min(380px, 38vw);
   min-width: 0;
   height: 38px;
   display: flex;
   gap: 10px;
   align-items: center;
-  padding: 0 10px 0 13px;
+  padding: 0 8px 0 13px;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   color: var(--faint);
+  transition:
+    border-color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out);
 }
 .global-search:focus-within {
-  border-color: var(--accent-line);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+  background: var(--panel);
 }
 .global-search input {
   width: 100%;
@@ -396,14 +423,19 @@ function onSearch() {
   place-items: center;
   width: 36px;
   height: 36px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
   color: var(--muted);
   cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
 }
 .icon-button:hover {
   background: var(--panel-hover);
+  border-color: var(--border-strong);
   color: var(--text);
 }
 .task-button {
@@ -411,14 +443,16 @@ function onSearch() {
 }
 .task-badge {
   position: absolute;
-  top: 0;
-  right: -2px;
-  min-width: 15px;
-  padding: 1px 3px;
+  top: -3px;
+  right: -3px;
+  min-width: 16px;
+  padding: 1px 4px;
   border-radius: 9px;
   font-size: 9px;
+  font-weight: 700;
   background: var(--accent);
-  color: var(--bg);
+  color: var(--on-accent);
+  box-shadow: 0 2px 6px var(--accent-glow);
 }
 .login-link {
   font-size: 12px;
@@ -495,7 +529,9 @@ function onSearch() {
     grid-template-columns: repeat(5, 1fr);
     padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--border-subtle);
-    background: var(--bg-elevated);
+    background: var(--bottom-nav-bg);
+    backdrop-filter: blur(16px) saturate(135%);
+    -webkit-backdrop-filter: blur(16px) saturate(135%);
     z-index: var(--z-nav);
   }
   .bottom-nav a {
@@ -507,11 +543,16 @@ function onSearch() {
     min-height: 48px;
     color: var(--faint);
     font-size: 10px;
-    border-radius: 8px;
+    font-weight: 500;
+    border-radius: var(--radius-sm);
+    transition:
+      color var(--dur-1) var(--ease-out),
+      background-color var(--dur-1) var(--ease-out);
   }
   .bottom-nav a.active {
     color: var(--accent);
     background: var(--accent-soft);
+    font-weight: 600;
   }
 }
 @media (max-width: 420px) {

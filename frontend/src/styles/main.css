@@ -1,28 +1,8 @@
-/* TV — Graphite / mineral. Shared tokens for the media-first interface.
-   Local font stacks keep the application usable on a LAN without external assets. */
+/* TV — Multi-theme design system for the private media library.
+   Local font stacks keep the application fully self-contained on a LAN. */
+
 :root {
-  /* Compatibility aliases for shared components; these now use the mineral palette. */
-  --gold-200: #e1fff0;
-  --gold-300: #b3efd1;
-  --gold-400: #91e3c3;
-  --gold-500: #73d5b0;
-  --gold-600: #54bf99;
-  --gold-700: #318a65;
-  --gold-750: #247955;
-  --gold-800: #185c3f;
-  --ink-950: #101416;
-  --ink-900: #161b1e;
-  --ink-850: #1a2023;
-  --ink-800: #242c30;
-  --ink-750: #2c363a;
-  --ink-700: #3c484c;
-  --ink-600: #61716e;
-  --ink-500: #7c8c87;
-  --ink-400: #a0afab;
-  --ink-300: #c7d1cc;
-  --ink-200: #dde5e1;
-  --ink-100: #edf1ee;
-  --ink-50: #f7f9f7;
+  /* Type scale */
   --text-2xs: 0.6875rem;
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
@@ -33,6 +13,8 @@
   --text-2xl: 1.875rem;
   --text-3xl: 2rem;
   --text-4xl: 3rem;
+
+  /* Line heights & tracking */
   --leading-none: 1;
   --leading-tight: 1.2;
   --leading-snug: 1.4;
@@ -43,6 +25,8 @@
   --tracking-wide: 0.025em;
   --tracking-wider: 0.08em;
   --tracking-widest: 0.14em;
+
+  /* Spacing scale */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -56,107 +40,513 @@
   --space-16: 64px;
   --space-20: 80px;
   --space-24: 96px;
+
+  /* Default geometry (can be refined per theme) */
   --radius-xs: 4px;
   --radius-sm: 7px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 20px;
+  --radius-card: 10px;
   --radius-full: 999px;
+
+  /* Motion */
   --dur-1: 120ms;
-  --dur-2: 180ms;
-  --dur-3: 260ms;
+  --dur-2: 190ms;
+  --dur-3: 270ms;
   --dur-4: 420ms;
   --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  /* Layers */
   --z-sticky: 20;
   --z-nav: 30;
   --z-overlay: 40;
   --z-modal: 50;
   --z-toast: 60;
   --z-progress: 100;
+
+  /* Layout & media invariants */
   --page-max: 1500px;
   --poster-ratio: 3 / 2;
   --media-card-min-width: 240px;
   --gutter: clamp(18px, 3vw, 40px);
-  --font-body: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
-  --font-display: 'Bahnschrift', 'DIN Alternate', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+
+  /* Local font families (no external CDN dependency) */
+  --font-sans-cn: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+  --font-serif-cn: 'Georgia', 'STSong', 'Songti SC', 'Noto Serif CJK SC', 'SimSun', serif;
+  --font-geo: 'Bahnschrift', 'DIN Alternate', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --font-body: var(--font-sans-cn);
+  --font-display: var(--font-geo);
   --font-serif: var(--font-display);
-  --font-mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+
+  /* Element Plus component scale */
+  --el-component-size: 38px;
+  --el-component-size-large: 44px;
+  --el-component-size-small: 30px;
+
+  /* Semantic compatibility aliases */
+  --gold-200: var(--accent-hover);
+  --gold-300: var(--accent-hover);
+  --gold-400: var(--accent-hover);
+  --gold-500: var(--accent);
+  --gold-600: var(--accent-press);
+  --gold-700: var(--accent-press);
+  --gold-750: var(--accent-press);
+  --gold-800: var(--accent-press);
+  --ink-100: var(--text);
+  --ink-200: var(--text-soft);
+  --ink-400: var(--muted);
+  --ink-500: var(--faint);
+  --ink-900: var(--bg-elevated);
+  --ink-950: var(--bg);
 }
 
+/* Density presets */
+:root[data-density='compact'] {
+  --media-card-min-width: 206px;
+}
+:root[data-density='comfortable'] {
+  --media-card-min-width: 240px;
+}
+:root[data-density='spacious'] {
+  --media-card-min-width: 286px;
+}
+
+/* ============================================================================
+   1. THEME PALETTES (4 Dark + 2 Light)
+   ============================================================================ */
+
+/* Theme 1: 石墨青矿 (Mineral Graphite — Default Dark) */
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #101416;
-  --bg-elevated: #161b1e;
-  --panel: #1a2023;
-  --panel-hover: #242c30;
-  --panel-active: #2c363a;
-  --border: #303a3f;
-  --border-strong: #465359;
-  --border-subtle: #263034;
-  --text: #eff4f2;
-  --text-soft: #d0dad6;
-  --muted: #a0afab;
-  --faint: #84948e;
-  --accent: #73d5b0;
-  --accent-hover: #91e3c3;
-  --accent-press: #54bf99;
-  --accent-soft: #73d5b014;
-  --accent-line: #73d5b047;
-  --accent-glow: #73d5b020;
-  --on-accent: #12382a;
-  --danger: #ed9299;
-  --danger-soft: #ed929914;
-  --warning: #dfb779;
-  --ok: #73d5b0;
-  --skeleton: #20282c;
-  --skeleton-shine: #2a3438;
-  --overlay: #090e12b8;
-  --scrim: linear-gradient(180deg, transparent 45%, #0b111778 72%, #0b1117dd);
-  --shadow-sm: 0 2px 6px #00000014;
-  --shadow-md: 0 8px 24px #00000026;
-  --shadow-lg: 0 18px 40px #00000038;
-  --radius: var(--radius-md);
+  --bg: #0f1416;
+  --bg-elevated: #151b1e;
+  --panel: #1a2125;
+  --panel-hover: #232c31;
+  --panel-active: #2b363b;
+  --topbar-bg: rgba(15, 20, 22, 0.82);
+  --sidebar-bg: #13191c;
+  --bottom-nav-bg: rgba(19, 25, 28, 0.9);
+  --bg-atmosphere: radial-gradient(72% 46% at 78% 0%, rgba(111, 216, 176, 0.075), transparent 70%);
+
+  --border: #2f3b40;
+  --border-strong: #46565d;
+  --border-subtle: #232d32;
+
+  --text: #eff5f3;
+  --text-soft: #cedad5;
+  --muted: #98aba6;
+  --faint: #7c908a;
+
+  --accent: #6fd8b0;
+  --accent-hover: #8ce5c3;
+  --accent-press: #4fc199;
+  --accent-soft: rgba(111, 216, 176, 0.12);
+  --accent-line: rgba(111, 216, 176, 0.34);
+  --accent-glow: rgba(111, 216, 176, 0.22);
+  --on-accent: #0c2b20;
+
+  --danger: #f08d96;
+  --danger-soft: rgba(240, 141, 150, 0.12);
+  --warning: #e5be7a;
+  --ok: #6fd8b0;
+
+  --skeleton: #1e272b;
+  --skeleton-shine: #2a363b;
+  --overlay: rgba(7, 11, 14, 0.72);
+  --scrim: linear-gradient(180deg, transparent 45%, rgba(9, 14, 18, 0.5) 72%, rgba(9, 14, 18, 0.88));
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 10px 26px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 20px 44px rgba(0, 0, 0, 0.44);
   --shadow-card: var(--shadow-md);
+  --radius: var(--radius-md);
+
+  --poster-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --poster-hover-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--accent-line);
+  --poster-badge-bg: rgba(11, 20, 24, 0.78);
+  --poster-badge-fg: #eef7f3;
+  --poster-sub-bg: rgba(12, 34, 28, 0.84);
+  --poster-sub-fg: #aef3d5;
+  --poster-score-fg: #ebd096;
+  --poster-hover-bg: rgba(14, 34, 28, 0.88);
+  --poster-hover-fg: #f0fff8;
+  --poster-fav-bg: rgba(12, 22, 26, 0.76);
+  --poster-fav-fg: #e8f2ee;
+  --poster-fav-active-bg: rgba(19, 54, 42, 0.92);
+  --poster-fav-active-fg: #9ef0ce;
+
+  --placeholder-s: 14%;
+  --placeholder-l: 17%;
+  --placeholder-fg: #d2e0da;
+  --placeholder-muted: #a6bbb1;
+  --placeholder-frame: rgba(220, 242, 232, 0.1);
+  --placeholder-bar: rgba(111, 216, 176, 0.32);
 }
 
+/* Theme 2: 胶片暗房 (Amber Cinema — Art-House Screening Room) */
+:root[data-theme='cinema'] {
+  color-scheme: dark;
+  --font-display: var(--font-serif-cn);
+  --font-serif: var(--font-serif-cn);
+  --radius-card: 11px;
+
+  --bg: #110e0c;
+  --bg-elevated: #181411;
+  --panel: #201a16;
+  --panel-hover: #2b231d;
+  --panel-active: #352b23;
+  --topbar-bg: rgba(17, 14, 12, 0.84);
+  --sidebar-bg: #16120f;
+  --bottom-nav-bg: rgba(22, 18, 15, 0.92);
+  --bg-atmosphere: radial-gradient(68% 45% at 72% 0%, rgba(229, 173, 89, 0.085), transparent 72%);
+
+  --border: #3a3028;
+  --border-strong: #544639;
+  --border-subtle: #2a221c;
+
+  --text: #f5efe6;
+  --text-soft: #ded3c5;
+  --muted: #b0a18f;
+  --faint: #8c7e6d;
+
+  --accent: #e5ad59;
+  --accent-hover: #f2c378;
+  --accent-press: #cd923f;
+  --accent-soft: rgba(229, 173, 89, 0.13);
+  --accent-line: rgba(229, 173, 89, 0.36);
+  --accent-glow: rgba(229, 173, 89, 0.24);
+  --on-accent: #241604;
+
+  --danger: #f08982;
+  --danger-soft: rgba(240, 137, 130, 0.13);
+  --warning: #f0c574;
+  --ok: #8ec996;
+
+  --skeleton: #231d18;
+  --skeleton-shine: #312821;
+  --overlay: rgba(10, 7, 5, 0.76);
+  --scrim: linear-gradient(180deg, transparent 45%, rgba(14, 10, 7, 0.52) 72%, rgba(14, 10, 7, 0.9));
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.26);
+  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 22px 48px rgba(0, 0, 0, 0.52);
+
+  --poster-ring: inset 0 0 0 1px rgba(255, 232, 198, 0.08);
+  --poster-hover-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--accent-line);
+  --poster-badge-bg: rgba(22, 16, 12, 0.82);
+  --poster-badge-fg: #f7efe3;
+  --poster-sub-bg: rgba(46, 32, 14, 0.86);
+  --poster-sub-fg: #fbd696;
+  --poster-score-fg: #f6c978;
+  --poster-hover-bg: rgba(38, 28, 17, 0.9);
+  --poster-hover-fg: #fff7eb;
+  --poster-fav-bg: rgba(24, 18, 13, 0.78);
+  --poster-fav-fg: #f4eadc;
+  --poster-fav-active-bg: rgba(66, 44, 18, 0.92);
+  --poster-fav-active-fg: #f7c778;
+
+  --placeholder-s: 18%;
+  --placeholder-l: 16%;
+  --placeholder-fg: #e8dccb;
+  --placeholder-muted: #baa892;
+  --placeholder-frame: rgba(245, 224, 192, 0.11);
+  --placeholder-bar: rgba(229, 173, 89, 0.36);
+}
+
+/* Theme 3: 午夜靛蓝 (Midnight Indigo — Precision Industrial Slate) */
+:root[data-theme='midnight'] {
+  color-scheme: dark;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-card: 8px;
+
+  --bg: #0b101b;
+  --bg-elevated: #111827;
+  --panel: #162033;
+  --panel-hover: #1e2b44;
+  --panel-active: #263654;
+  --topbar-bg: rgba(11, 16, 27, 0.82);
+  --sidebar-bg: #0f1624;
+  --bottom-nav-bg: rgba(15, 22, 36, 0.92);
+  --bg-atmosphere: radial-gradient(70% 45% at 80% 0%, rgba(108, 178, 255, 0.09), transparent 72%);
+
+  --border: #273552;
+  --border-strong: #3b4f78;
+  --border-subtle: #1d2840;
+
+  --text: #edf3ff;
+  --text-soft: #ccd8f0;
+  --muted: #93a6c8;
+  --faint: #7388ad;
+
+  --accent: #6cb2ff;
+  --accent-hover: #90c6ff;
+  --accent-press: #4c98eb;
+  --accent-soft: rgba(108, 178, 255, 0.13);
+  --accent-line: rgba(108, 178, 255, 0.38);
+  --accent-glow: rgba(108, 178, 255, 0.24);
+  --on-accent: #071931;
+
+  --danger: #f58a99;
+  --danger-soft: rgba(245, 138, 153, 0.13);
+  --warning: #e8c27b;
+  --ok: #65d6ae;
+
+  --skeleton: #182338;
+  --skeleton-shine: #233350;
+  --overlay: rgba(5, 8, 16, 0.76);
+  --scrim: linear-gradient(180deg, transparent 45%, rgba(8, 12, 22, 0.52) 72%, rgba(8, 12, 22, 0.9));
+
+  --shadow-sm: 0 2px 8px rgba(0, 4, 14, 0.28);
+  --shadow-md: 0 12px 28px rgba(0, 4, 14, 0.42);
+  --shadow-lg: 0 22px 48px rgba(0, 4, 14, 0.56);
+
+  --poster-ring: inset 0 0 0 1px rgba(173, 210, 255, 0.09);
+  --poster-hover-shadow: 0 14px 32px rgba(0, 6, 20, 0.52), 0 0 0 1px var(--accent-line);
+  --poster-badge-bg: rgba(10, 17, 31, 0.82);
+  --poster-badge-fg: #eef4ff;
+  --poster-sub-bg: rgba(16, 36, 66, 0.86);
+  --poster-sub-fg: #b2d6ff;
+  --poster-score-fg: #f0cf88;
+  --poster-hover-bg: rgba(15, 31, 58, 0.9);
+  --poster-hover-fg: #f0f6ff;
+  --poster-fav-bg: rgba(12, 20, 36, 0.78);
+  --poster-fav-fg: #e7f0ff;
+  --poster-fav-active-bg: rgba(22, 52, 92, 0.92);
+  --poster-fav-active-fg: #a4ceff;
+
+  --placeholder-s: 22%;
+  --placeholder-l: 16%;
+  --placeholder-fg: #d5e2fa;
+  --placeholder-muted: #9eb3d8;
+  --placeholder-frame: rgba(186, 214, 255, 0.11);
+  --placeholder-bar: rgba(108, 178, 255, 0.36);
+}
+
+/* Theme 4: 绯夜玫瑰 (Velvet Crimson — Intimate Nocturne Lounge) */
+:root[data-theme='sakura'] {
+  color-scheme: dark;
+  --font-display: var(--font-sans-cn);
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-card: 13px;
+
+  --bg: #140f13;
+  --bg-elevated: #1c151b;
+  --panel: #241c23;
+  --panel-hover: #30252f;
+  --panel-active: #3c2e3a;
+  --topbar-bg: rgba(20, 15, 19, 0.84);
+  --sidebar-bg: #191218;
+  --bottom-nav-bg: rgba(25, 18, 24, 0.92);
+  --bg-atmosphere: radial-gradient(66% 45% at 76% 0%, rgba(240, 123, 148, 0.09), transparent 70%);
+
+  --border: #3f303b;
+  --border-strong: #5a4655;
+  --border-subtle: #2e222b;
+
+  --text: #f8eff2;
+  --text-soft: #e0cfd6;
+  --muted: #b89fae;
+  --faint: #927a89;
+
+  --accent: #f07b94;
+  --accent-hover: #f79ab0;
+  --accent-press: #d95d79;
+  --accent-soft: rgba(240, 123, 148, 0.14);
+  --accent-line: rgba(240, 123, 148, 0.38);
+  --accent-glow: rgba(240, 123, 148, 0.25);
+  --on-accent: #2c0913;
+
+  --danger: #ff808e;
+  --danger-soft: rgba(255, 128, 142, 0.14);
+  --warning: #ecc080;
+  --ok: #7cd4aa;
+
+  --skeleton: #281f27;
+  --skeleton-shine: #362a34;
+  --overlay: rgba(12, 7, 11, 0.76);
+  --scrim: linear-gradient(180deg, transparent 45%, rgba(16, 10, 15, 0.52) 72%, rgba(16, 10, 15, 0.9));
+
+  --shadow-sm: 0 2px 8px rgba(8, 2, 6, 0.26);
+  --shadow-md: 0 12px 28px rgba(8, 2, 6, 0.4);
+  --shadow-lg: 0 22px 48px rgba(8, 2, 6, 0.52);
+
+  --poster-ring: inset 0 0 0 1px rgba(255, 212, 224, 0.08);
+  --poster-hover-shadow: 0 14px 34px rgba(10, 2, 8, 0.5), 0 0 0 1px var(--accent-line);
+  --poster-badge-bg: rgba(26, 16, 23, 0.82);
+  --poster-badge-fg: #fbf0f4;
+  --poster-sub-bg: rgba(62, 22, 37, 0.86);
+  --poster-sub-fg: #ffc0cf;
+  --poster-score-fg: #f4cd8b;
+  --poster-hover-bg: rgba(54, 21, 35, 0.9);
+  --poster-hover-fg: #fff2f6;
+  --poster-fav-bg: rgba(28, 17, 25, 0.78);
+  --poster-fav-fg: #f8eaf0;
+  --poster-fav-active-bg: rgba(86, 26, 48, 0.92);
+  --poster-fav-active-fg: #ffb8c9;
+
+  --placeholder-s: 18%;
+  --placeholder-l: 17%;
+  --placeholder-fg: #ecdbe3;
+  --placeholder-muted: #be9fb0;
+  --placeholder-frame: rgba(252, 216, 228, 0.11);
+  --placeholder-bar: rgba(240, 123, 148, 0.36);
+}
+
+/* Theme 5: 素玉晨雾 (Mineral Mist — Crisp Daylight Light) */
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #e7ede7;
-  --bg-elevated: #edf1e9;
-  --panel: #f3f4ec;
-  --panel-hover: #e7ede1;
-  --panel-active: #dce6d8;
-  --border: #ccd8cb;
-  --border-strong: #b8c9bf;
-  --border-subtle: #d5dfd1;
-  --text: #17281f;
-  --text-soft: #344c40;
-  --muted: #52685a;
-  --faint: #53695a;
-  --accent: #237653;
-  --accent-hover: #1a6545;
-  --accent-press: #0e5133;
-  --accent-soft: #2479550d;
-  --accent-line: #24795540;
-  --accent-glow: #24795515;
+  --bg: #edf2ee;
+  --bg-elevated: #f5f8f5;
+  --panel: #fbfdfb;
+  --panel-hover: #e7efe9;
+  --panel-active: #dbe7df;
+  --topbar-bg: rgba(237, 242, 238, 0.84);
+  --sidebar-bg: #f4f7f4;
+  --bottom-nav-bg: rgba(245, 248, 245, 0.92);
+  --bg-atmosphere: radial-gradient(70% 44% at 80% 0%, rgba(30, 117, 82, 0.065), transparent 70%);
+
+  --border: #cedcd1;
+  --border-strong: #b4c8b9;
+  --border-subtle: #dde7df;
+
+  --text: #14241c;
+  --text-soft: #2e473b;
+  --muted: #4f6759;
+  --faint: #637a6c;
+
+  --accent: #1e7552;
+  --accent-hover: #156243;
+  --accent-press: #0d4e34;
+  --accent-soft: rgba(30, 117, 82, 0.1);
+  --accent-line: rgba(30, 117, 82, 0.32);
+  --accent-glow: rgba(30, 117, 82, 0.16);
   --on-accent: #f6fff9;
-  --danger: #b7444f;
-  --danger-soft: #b7444f0d;
-  --warning: #8c621f;
-  --ok: #247955;
-  --skeleton: #e2eae5;
+
+  --danger: #bd3f4b;
+  --danger-soft: rgba(189, 63, 75, 0.09);
+  --warning: #92651c;
+  --ok: #1e7552;
+
+  --skeleton: #e0e9e3;
   --skeleton-shine: #edf3ef;
-  --overlay: #111e2c70;
-  --shadow-sm: 0 2px 6px #152c2010;
-  --shadow-md: 0 8px 24px #152c2014;
-  --shadow-lg: 0 18px 40px #152c201f;
+  --overlay: rgba(17, 30, 44, 0.44);
+  --scrim: linear-gradient(180deg, transparent 45%, rgba(16, 30, 24, 0.44) 72%, rgba(16, 30, 24, 0.82));
+
+  --shadow-sm: 0 2px 8px rgba(18, 42, 30, 0.07);
+  --shadow-md: 0 10px 26px rgba(18, 42, 30, 0.1);
+  --shadow-lg: 0 18px 42px rgba(18, 42, 30, 0.14);
+
+  --poster-ring: inset 0 0 0 1px rgba(20, 36, 28, 0.08);
+  --poster-hover-shadow: 0 12px 26px rgba(18, 44, 32, 0.16), 0 0 0 1px var(--accent-line);
+  --poster-badge-bg: rgba(16, 28, 23, 0.78);
+  --poster-badge-fg: #f4faf6;
+  --poster-sub-bg: rgba(17, 68, 48, 0.86);
+  --poster-sub-fg: #d5ffeb;
+  --poster-score-fg: #f2cf88;
+  --poster-hover-bg: rgba(18, 56, 41, 0.88);
+  --poster-hover-fg: #f5fff9;
+  --poster-fav-bg: rgba(20, 32, 27, 0.74);
+  --poster-fav-fg: #f2f8f5;
+  --poster-fav-active-bg: rgba(24, 88, 62, 0.92);
+  --poster-fav-active-fg: #e6fff3;
+
+  --placeholder-s: 16%;
+  --placeholder-l: 85%;
+  --placeholder-fg: #264234;
+  --placeholder-muted: #4c685a;
+  --placeholder-frame: rgba(20, 48, 35, 0.12);
+  --placeholder-bar: rgba(30, 117, 82, 0.34);
 }
 
-:root[data-theme='dark'] {
+/* Theme 6: 暖纸书卷 (Warm Editorial — Archival Print & Vermilion) */
+:root[data-theme='paper'] {
+  color-scheme: light;
+  --font-display: var(--font-serif-cn);
+  --font-serif: var(--font-serif-cn);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-card: 8px;
+
+  --bg: #f3ede3;
+  --bg-elevated: #faf6ee;
+  --panel: #fffdf8;
+  --panel-hover: #efe7da;
+  --panel-active: #e5dac9;
+  --topbar-bg: rgba(243, 237, 227, 0.86);
+  --sidebar-bg: #f8f3ea;
+  --bottom-nav-bg: rgba(250, 246, 238, 0.94);
+  --bg-atmosphere: radial-gradient(70% 42% at 78% 0%, rgba(191, 75, 52, 0.06), transparent 72%);
+
+  --border: #dfd4c4;
+  --border-strong: #c8b8a2;
+  --border-subtle: #e9e0d2;
+
+  --text: #221b17;
+  --text-soft: #43372f;
+  --muted: #6c5f55;
+  --faint: #847569;
+
+  --accent: #bf4b34;
+  --accent-hover: #a53c27;
+  --accent-press: #892f1d;
+  --accent-soft: rgba(191, 75, 52, 0.1);
+  --accent-line: rgba(191, 75, 52, 0.32);
+  --accent-glow: rgba(191, 75, 52, 0.16);
+  --on-accent: #fffaf7;
+
+  --danger: #b83333;
+  --danger-soft: rgba(184, 51, 51, 0.09);
+  --warning: #9c6817;
+  --ok: #2e754f;
+
+  --skeleton: #e9e1d4;
+  --skeleton-shine: #f4eee4;
+  --overlay: rgba(34, 24, 18, 0.45);
+  --scrim: linear-gradient(180deg, transparent 45%, rgba(28, 19, 14, 0.44) 72%, rgba(28, 19, 14, 0.84));
+
+  --shadow-sm: 0 2px 8px rgba(48, 32, 18, 0.07);
+  --shadow-md: 0 10px 26px rgba(48, 32, 18, 0.1);
+  --shadow-lg: 0 18px 42px rgba(48, 32, 18, 0.14);
+
+  --poster-ring: inset 0 0 0 1px rgba(42, 28, 18, 0.09);
+  --poster-hover-shadow: 0 12px 26px rgba(48, 30, 16, 0.16), 0 0 0 1px var(--accent-line);
+  --poster-badge-bg: rgba(30, 22, 18, 0.8);
+  --poster-badge-fg: #fdf7f0;
+  --poster-sub-bg: rgba(128, 42, 27, 0.88);
+  --poster-sub-fg: #ffe8e1;
+  --poster-score-fg: #f4cc83;
+  --poster-hover-bg: rgba(114, 41, 28, 0.9);
+  --poster-hover-fg: #fff8f4;
+  --poster-fav-bg: rgba(32, 24, 19, 0.74);
+  --poster-fav-fg: #faf2ea;
+  --poster-fav-active-bg: rgba(164, 58, 39, 0.94);
+  --poster-fav-active-fg: #fff4ef;
+
+  --placeholder-s: 20%;
+  --placeholder-l: 87%;
+  --placeholder-fg: #3b2d24;
+  --placeholder-muted: #6e5c4f;
+  --placeholder-frame: rgba(58, 40, 26, 0.12);
+  --placeholder-bar: rgba(191, 75, 52, 0.34);
+}
+
+/* ============================================================================
+   2. ELEMENT PLUS SEMANTIC BRIDGE (Scheme-driven)
+   ============================================================================ */
+
+:root,
+:root[data-scheme='dark'] {
   --el-color-primary: var(--accent);
   --el-color-primary-light-3: color-mix(in oklab, var(--accent) 55%, var(--bg-elevated));
   --el-color-primary-light-5: color-mix(in oklab, var(--accent) 40%, var(--bg-elevated));
@@ -217,6 +607,9 @@
   --el-disabled-bg-color: var(--panel);
   --el-disabled-text-color: var(--faint);
   --el-disabled-border-color: var(--border);
+  --el-button-primary-disabled-bg: color-mix(in oklab, var(--accent) 24%, var(--panel));
+  --el-button-primary-disabled-border: color-mix(in oklab, var(--accent) 32%, var(--border));
+  --el-button-primary-disabled-text: color-mix(in oklab, var(--text) 72%, var(--muted));
 
   --el-mask-color: var(--overlay);
   --el-box-shadow: var(--shadow-md);
@@ -225,7 +618,7 @@
   --el-border-radius-base: var(--radius-sm);
 }
 
-:root[data-theme='light'] {
+:root[data-scheme='light'] {
   --el-color-primary: var(--accent);
   --el-color-primary-light-3: color-mix(in oklab, var(--accent) 78%, white);
   --el-color-primary-light-5: color-mix(in oklab, var(--accent) 60%, white);
@@ -286,6 +679,9 @@
   --el-disabled-bg-color: var(--panel-hover);
   --el-disabled-text-color: var(--faint);
   --el-disabled-border-color: var(--border);
+  --el-button-primary-disabled-bg: color-mix(in oklab, var(--accent) 26%, var(--panel));
+  --el-button-primary-disabled-border: color-mix(in oklab, var(--accent) 30%, var(--border));
+  --el-button-primary-disabled-text: var(--text-soft);
 
   --el-mask-color: var(--overlay);
   --el-box-shadow: var(--shadow-md);
@@ -294,7 +690,9 @@
   --el-border-radius-base: var(--radius-sm);
 }
 
-/* ------------------------------------------------------------- 3. base + layout */
+/* ============================================================================
+   3. BASE + LAYOUT
+   ============================================================================ */
 
 *,
 *::before,
@@ -304,9 +702,8 @@
 
 html {
   -webkit-text-size-adjust: 100%;
-  /* Keep rem anchored to the user's browser default (usually 16px).
-     Setting a rem-based font-size here would rescale the whole type scale. */
   font-size: 100%;
+  background: var(--bg);
 }
 
 body,
@@ -323,12 +720,26 @@ body,
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
   overflow-x: clip;
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out);
 }
 
-/* A single soft pool of light from the top — the auditorium ceiling. */
+/* Subtle atmospheric light wash anchored at the top edge */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: var(--bg-atmosphere);
+  transition: opacity var(--dur-3) var(--ease-out);
+}
+
 #app {
   position: relative;
   z-index: 1;
+  background: transparent;
 }
 
 ::selection {
@@ -359,7 +770,7 @@ img {
   border-radius: var(--radius-xs);
 }
 
-/* Scrollbars — quiet, warm, never bright. */
+/* Scrollbars */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -383,7 +794,7 @@ img {
 }
 
 .page {
-  padding: 36px var(--gutter) var(--space-16);
+  padding: 28px var(--gutter) var(--space-16);
   max-width: var(--page-max);
   margin: 0 auto;
 }
@@ -399,7 +810,6 @@ img {
   text-wrap: balance;
 }
 
-/* Small uppercase label that sits above a heading. */
 .eyebrow {
   display: inline-block;
   font-size: var(--text-2xs);
@@ -414,7 +824,6 @@ img {
   color: var(--muted);
 }
 
-/* Numbers are a first-class citizen in this library — 番号, counts, runtimes. */
 .num {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
@@ -433,7 +842,6 @@ img {
   border: 0;
 }
 
-/* A hairline rule with a gold lead-in — the recurring "scene marker" motif. */
 .rule {
   height: 1px;
   border: 0;
@@ -464,7 +872,9 @@ code {
   }
 }
 
-/* ------------------------------------------------------------- 4. components */
+/* ============================================================================
+   4. SHARED COMPONENTS
+   ============================================================================ */
 
 /* Top progress bar */
 .route-progress {
@@ -504,7 +914,7 @@ code {
   gap: var(--space-5) var(--space-4);
 }
 .skeleton-card {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--panel);
 }
@@ -541,10 +951,7 @@ code {
   }
 }
 
-/* ------------------------------------------------------------- 4b. field widths
-   A control should be about as wide as its content needs. Full-bleed inputs in
-   a wide card read as unfinished. These cap Element Plus's default width:100%
-   via max-width — a different property, so there is no specificity war. */
+/* Field widths */
 .field-xs {
   max-width: 150px;
 }
@@ -561,8 +968,6 @@ code {
   max-width: none;
 }
 
-/* On phones a single column wants full-width fields — content-sized caps leave
-   a ragged right edge that reads as broken. Release every cap below 640px. */
 @media (max-width: 640px) {
   .field-xs,
   .field-sm,
@@ -572,15 +977,9 @@ code {
   }
 }
 
-/* -------------------------------------------------- 5. Element Plus bridge */
-
-/* One component-size scale drives buttons AND form controls, so a button
-   sitting next to an input in a toolbar always lines up on the same baseline. */
-:root {
-  --el-component-size: 38px;
-  --el-component-size-large: 44px;
-  --el-component-size-small: 30px;
-}
+/* ============================================================================
+   5. ELEMENT PLUS OVERRIDES
+   ============================================================================ */
 
 .el-card {
   --el-card-bg-color: var(--panel);
@@ -607,16 +1006,12 @@ code {
   transition:
     background-color var(--dur-1) var(--ease-out),
     border-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out);
+    color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
 }
 
-/*
-  Button system. Element Plus ships its own .el-button declarations and its
-  stylesheet is injected AFTER this one, so equal-specificity rules lose.
-  Every override below is therefore written as a doubled class selector
-  (.el-button.el-button) to win on specificity rather than on source order.
-  Do NOT "simplify" these back to a single class.
-*/
+/* Doubled class selectors beat Element Plus's later-injected stylesheet on specificity. */
 .el-button.el-button {
   height: 38px;
   min-height: 38px;
@@ -627,12 +1022,11 @@ code {
   letter-spacing: var(--tracking-wide);
 }
 
-/* Size variants only change height, horizontal padding and font size. */
 .el-button.el-button--large {
   height: 44px;
   min-height: 44px;
   padding: 0 var(--space-6);
-  font-size: 0.875rem; /* 14px — hero actions */
+  font-size: 0.875rem;
 }
 .el-button.el-button--small {
   height: 30px;
@@ -652,7 +1046,6 @@ code {
   min-width: 30px;
 }
 
-/* Text buttons have no box, so they must not inherit the pill sizing. */
 .el-button.el-button.is-text,
 .el-button.el-button.is-link {
   height: auto;
@@ -671,8 +1064,14 @@ code {
   --el-button-active-border-color: var(--accent-press);
   --el-button-text-color: var(--on-accent);
   --el-button-hover-text-color: var(--on-accent);
-  --el-button-disabled-text-color: var(--on-accent);
+  --el-button-disabled-bg-color: var(--el-button-primary-disabled-bg);
+  --el-button-disabled-border-color: var(--el-button-primary-disabled-border);
+  --el-button-disabled-text-color: var(--el-button-primary-disabled-text);
   font-weight: 600;
+}
+
+.el-button--primary:not(.is-disabled):not(.is-plain):hover {
+  box-shadow: 0 4px 14px var(--accent-glow);
 }
 
 .el-button--warning {
@@ -723,13 +1122,15 @@ code {
   box-shadow: 0 0 0 1px var(--border) inset !important;
   color: var(--text) !important;
   border-radius: var(--radius-sm);
-  transition: box-shadow var(--dur-1) var(--ease-out);
+  transition: box-shadow var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
 
 .el-input__wrapper.is-focus,
 .el-select__wrapper.is-focused,
 .el-textarea__inner:focus {
-  box-shadow: 0 0 0 1px var(--accent) inset !important;
+  box-shadow:
+    0 0 0 1px var(--accent) inset,
+    0 0 0 3px var(--accent-glow) !important;
 }
 
 .el-input__inner,
@@ -759,7 +1160,7 @@ code {
   color: var(--text) !important;
 }
 
-/* Select / dropdown popper (teleported to body) */
+/* Select / dropdown popper */
 .el-select__popper.el-popper,
 .el-popper.is-light,
 .el-select-dropdown {
@@ -767,6 +1168,7 @@ code {
   border: 1px solid var(--border) !important;
   color: var(--text) !important;
   border-radius: var(--radius-md) !important;
+  box-shadow: var(--shadow-lg) !important;
 }
 
 .el-select-dropdown__item {
@@ -793,10 +1195,12 @@ code {
 .el-dropdown-menu {
   background: var(--panel) !important;
   border-radius: var(--radius-md) !important;
+  padding: 5px !important;
 }
 
 .el-dropdown-menu__item {
   color: var(--text) !important;
+  border-radius: var(--radius-xs);
 }
 
 .el-dropdown-menu__item:not(.is-disabled):hover {
@@ -811,9 +1215,21 @@ code {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-lg) !important;
 }
 
 .el-dialog__title {
+  color: var(--text) !important;
+  font-weight: 600;
+}
+
+.el-drawer {
+  background: var(--panel) !important;
+  color: var(--text) !important;
+  border-left: 1px solid var(--border);
+}
+
+.el-drawer__title {
   color: var(--text) !important;
   font-weight: 600;
 }
@@ -822,6 +1238,7 @@ code {
   background: var(--panel) !important;
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-lg) !important;
 }
 
 .el-message-box__title,
@@ -834,13 +1251,10 @@ code {
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-md) !important;
   color: var(--text) !important;
+  box-shadow: var(--shadow-md) !important;
 }
 
-/*
-  Element Plus defines its own --el-pagination-* vars on .el-pagination after our
-  bridge stylesheet, so variables alone are unreliable. Force colors with direct
-  properties (+ !important where EP hard-codes fill colors).
-*/
+/* Pagination */
 .el-pagination {
   --el-pagination-bg-color: transparent !important;
   --el-pagination-button-bg-color: var(--panel) !important;
@@ -871,7 +1285,8 @@ code {
   border-radius: var(--radius-sm);
   transition:
     color var(--dur-1) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out);
+    border-color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out);
 }
 
 .el-pagination .btn-prev:hover:not(:disabled):not(.is-disabled),
@@ -977,7 +1392,9 @@ code {
   border-radius: var(--radius-full) !important;
 }
 
-/* ------------------------------------------------------------- 6. motion prefs */
+/* ============================================================================
+   6. MOTION PREFERENCES
+   ============================================================================ */
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -988,7 +1405,6 @@ code {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  /* Keep functional indicators alive, just without spatial movement. */
   .route-progress .bar,
   .skeleton-poster,
   .skeleton-line {
@@ -1000,7 +1416,10 @@ code {
   }
 }
 
-/* Shared page furniture. */
+/* ============================================================================
+   7. SHARED PAGE FURNITURE
+   ============================================================================ */
+
 .page-header {
   display: flex;
   align-items: center;
@@ -1036,10 +1455,11 @@ code {
 }
 .page-kicker {
   margin: 0 0 7px;
-  color: var(--faint);
+  color: var(--accent);
   font-size: 11px;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   font-weight: 600;
+  text-transform: uppercase;
 }
 .el-button > span {
   gap: 7px;

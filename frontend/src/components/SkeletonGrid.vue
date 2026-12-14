@@ -24,7 +24,7 @@ withDefaults(
   background: transparent;
 }
 .skeleton-poster {
-  border-radius: 10px;
+  border-radius: var(--radius-card);
 }
 .skeleton-line {
   margin: 12px 1px 0;

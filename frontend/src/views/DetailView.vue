@@ -520,6 +520,24 @@ watch(() => props.id, load)
             }}</span>
           </div>
           <h1 class="detail-title">{{ item.title || item.filename }}</h1>
+          <div class="meta-line">
+            <span v-if="item.score != null" class="rating"
+              ><AppIcon name="star" :size="14" />{{ item.score.toFixed(1) }}</span
+            >
+            <span v-if="item.release_date">{{ item.release_date }}</span>
+            <span v-if="item.runtime"
+              ><AppIcon name="clock" :size="13" />{{ item.runtime }} 分钟</span
+            >
+            <button
+              v-if="item.studio"
+              type="button"
+              class="studio-link"
+              title="查看该片商全部影片"
+              @click="filterByStudio(item.studio)"
+            >
+              {{ item.studio }}
+            </button>
+          </div>
           <div class="primary-actions">
             <button type="button" class="btn-play" :disabled="playLoading || resettingProgress" @click="onPlay">
               <span v-if="playLoading" class="btn-spin" aria-hidden="true" />
@@ -537,24 +555,6 @@ watch(() => props.id, load)
               <span v-if="favLoading" class="btn-spin" aria-hidden="true" />
               <AppIcon v-else name="heart" :size="18" />
               <span>{{ item.favorited ? '已收藏' : '收藏影片' }}</span>
-            </button>
-          </div>
-          <div class="meta-line">
-            <span v-if="item.score != null" class="rating"
-              ><AppIcon name="star" :size="14" />{{ item.score.toFixed(1) }}</span
-            >
-            <span v-if="item.release_date">{{ item.release_date }}</span>
-            <span v-if="item.runtime"
-              ><AppIcon name="clock" :size="13" />{{ item.runtime }} 分钟</span
-            >
-            <button
-              v-if="item.studio"
-              type="button"
-              class="studio-link"
-              title="查看该片商全部影片"
-              @click="filterByStudio(item.studio)"
-            >
-              {{ item.studio }}
             </button>
           </div>
           <ExternalPlayersBar
@@ -853,18 +853,28 @@ watch(() => props.id, load)
 }
 .detail {
   display: grid;
-  grid-template-columns: minmax(280px, 440px) minmax(0, 1fr);
-  gap: clamp(28px, 3vw, 50px);
+  grid-template-columns: minmax(320px, 500px) minmax(0, 1fr);
+  gap: clamp(28px, 3.2vw, 48px);
   align-items: start;
-  padding-bottom: 40px;
+  padding-bottom: 38px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .cover-wrap {
   position: relative;
   aspect-ratio: var(--poster-ratio);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+.cover-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--poster-ring);
+  pointer-events: none;
+  z-index: 2;
 }
 .cover-open,
 .cover-wrap > :deep(.cover-placeholder) {
@@ -931,11 +941,15 @@ watch(() => props.id, load)
   position: absolute;
   top: 12px;
   left: 12px;
-  padding: 4px 9px;
-  background: #0d231dd9;
-  color: #bef6dc;
+  z-index: 3;
+  padding: 4px 10px;
+  background: var(--poster-sub-bg);
+  color: var(--poster-sub-fg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border-radius: 5px;
   font-size: 11px;
+  font-weight: 600;
 }
 .hero-info {
   min-width: 0;
@@ -964,10 +978,11 @@ watch(() => props.id, load)
   margin-left: 6px;
 }
 .detail-title {
-  margin: 17px 0 19px;
-  font-size: clamp(22px, 2.1vw, 31px);
+  margin: 14px 0 14px;
+  font-family: var(--font-display);
+  font-size: clamp(22px, 2.1vw, 30px);
   font-weight: 600;
-  line-height: 1.55;
+  line-height: 1.45;
   letter-spacing: -0.025em;
   text-wrap: pretty;
   overflow-wrap: anywhere;
@@ -977,8 +992,9 @@ watch(() => props.id, load)
   align-items: center;
   flex-wrap: wrap;
   gap: 10px 18px;
+  margin: 0 0 22px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .meta-line > span {
   display: inline-flex;
@@ -1015,7 +1031,7 @@ watch(() => props.id, load)
   flex-wrap: wrap;
   align-items: center;
   gap: 11px;
-  margin: 0 0 19px;
+  margin: 0 0 8px;
 }
 .btn-play,
 .btn-fav {
@@ -1025,15 +1041,22 @@ watch(() => props.id, load)
   gap: 10px;
   min-height: 46px;
   padding: 0 26px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
 }
 .btn-play {
   background: var(--accent);
   color: var(--on-accent);
+  box-shadow: 0 4px 14px var(--accent-glow);
 }
 .btn-play :deep(svg) {
   fill: currentColor;
@@ -1045,6 +1068,11 @@ watch(() => props.id, load)
 }
 .btn-play:hover:not(:disabled) {
   background: var(--accent-hover);
+  box-shadow: 0 6px 20px var(--accent-glow);
+  transform: translateY(-1px);
+}
+.btn-play:active:not(:disabled) {
+  transform: translateY(0);
 }
 .btn-fav {
   background: transparent;
@@ -1112,8 +1140,8 @@ watch(() => props.id, load)
 }
 .detail-content {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 46px;
+  grid-template-columns: minmax(0, 1fr) 324px;
+  gap: 44px;
   padding-top: 34px;
   align-items: start;
 }
@@ -1151,38 +1179,56 @@ watch(() => props.id, load)
 .actor-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 25px;
+  gap: 14px;
 }
 .actor {
   display: flex;
   align-items: center;
   flex-direction: column;
-  gap: 10px;
-  width: 70px;
-  padding: 0;
-  background: none;
-  border: 0;
+  gap: 9px;
+  width: 84px;
+  padding: 8px 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
 }
 .actor img,
 .a-mono {
-  width: 61px;
-  height: 61px;
+  width: 66px;
+  height: 66px;
   border-radius: 50%;
   object-fit: cover;
   background: var(--panel-hover);
+  border: 1px solid var(--border-subtle);
+  transition:
+    transform var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out);
 }
 .a-mono {
   display: grid;
   place-items: center;
   color: var(--text-soft);
   font-family: var(--font-display);
-  font-size: 23px;
+  font-size: 24px;
 }
 .actor:hover {
   color: var(--accent);
+  background: var(--panel-hover);
+  border-color: var(--border-subtle);
+}
+.actor:hover img,
+.actor:hover .a-mono {
+  transform: translateY(-2px);
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow-sm);
 }
 .actor > span:last-child {
   display: block;
@@ -1192,10 +1238,13 @@ watch(() => props.id, load)
   white-space: nowrap;
 }
 .file-panel {
+  position: sticky;
+  top: 96px;
   padding: 22px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   min-width: 0;
 }
 .file-panel h2 {
@@ -1368,12 +1417,12 @@ watch(() => props.id, load)
 }
 @media (max-width: 1180px) {
   .detail {
-    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+    grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
     gap: 28px;
   }
   .detail-content {
     gap: 28px;
-    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-columns: minmax(0, 1fr) 290px;
   }
 }
 @media (max-width: 1000px) {
@@ -1381,6 +1430,7 @@ watch(() => props.id, load)
     grid-template-columns: minmax(0, 1fr);
   }
   .file-panel {
+    position: static;
     max-width: none;
   }
   .file-facts {
@@ -1431,6 +1481,7 @@ watch(() => props.id, load)
   .meta-line {
     font-size: 12px;
     gap: 9px 14px;
+    margin: 0 0 14px;
   }
   .tag {
     min-height: 44px;

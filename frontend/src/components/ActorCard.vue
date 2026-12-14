@@ -109,7 +109,7 @@ async function toggleFav(e: Event) {
 
 .portrait {
   position: relative;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--bg-elevated);
   box-shadow:
@@ -160,15 +160,15 @@ async function toggleFav(e: Event) {
   top: var(--space-2);
   right: var(--space-2);
   z-index: 2;
-  border: 1px solid oklch(100% 0 0 / 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   width: 32px;
   height: 32px;
   min-width: 32px;
   border-radius: var(--radius-full);
-  background: oklch(12% 0.01 75 / 0.6);
+  background: var(--poster-fav-bg);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  color: var(--ink-100);
+  color: var(--poster-fav-fg);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -189,11 +189,12 @@ async function toggleFav(e: Event) {
 }
 .fav:hover:not(:disabled) {
   transform: scale(1.1);
-  color: var(--accent);
+  color: var(--poster-fav-active-fg);
+  background: var(--poster-fav-active-bg);
 }
 .fav.on {
-  color: var(--accent);
-  background: color-mix(in oklab, var(--gold-600) 42%, oklch(12% 0.01 75 / 0.72));
+  color: var(--poster-fav-active-fg);
+  background: var(--poster-fav-active-bg);
 }
 .fav:disabled {
   opacity: 1;

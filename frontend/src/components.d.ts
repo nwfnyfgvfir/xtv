@@ -36,8 +36,10 @@ declare module 'vue' {
     ElSwitch: typeof import('element-plus/es')['ElSwitch']
     ExternalPlayersBar: typeof import('./components/ExternalPlayersBar.vue')['default']
     FallbackImage: typeof import('./components/FallbackImage.vue')['default']
+    LibraryFilterControls: typeof import('./components/LibraryFilterControls.vue')['default']
     LibraryOrderList: typeof import('./components/LibraryOrderList.vue')['default']
     LibraryToolsDialog: typeof import('./components/LibraryToolsDialog.vue')['default']
+    ListStatus: typeof import('./components/ListStatus.vue')['default']
     MediaCard: typeof import('./components/MediaCard.vue')['default']
     MediaEditDialog: typeof import('./components/MediaEditDialog.vue')['default']
     MediaGrid: typeof import('./components/MediaGrid.vue')['default']
@@ -46,6 +48,8 @@ declare module 'vue' {
     SkeletonGrid: typeof import('./components/SkeletonGrid.vue')['default']
     TaskPanel: typeof import('./components/TaskPanel.vue')['default']
     TaskProgress: typeof import('./components/TaskProgress.vue')['default']
+    ThemeGallery: typeof import('./components/ThemeGallery.vue')['default']
+    ThemeSwitcher: typeof import('./components/ThemeSwitcher.vue')['default']
     VideoPlayer: typeof import('./components/VideoPlayer.vue')['default']
   }
 }

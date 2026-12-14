@@ -97,28 +97,35 @@ const emit = defineEmits<{
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border-radius: 8px;
-  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
 }
 .chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 34px;
+  min-height: 32px;
   padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 5px;
   background: transparent;
   color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
 }
 .chip[aria-pressed='true'] {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: var(--accent-line);
+  font-weight: 600;
 }
 .chip:hover:not([aria-pressed='true']) {
   color: var(--text);
