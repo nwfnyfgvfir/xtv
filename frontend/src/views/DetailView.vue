@@ -1471,22 +1471,30 @@ watch(() => props.id, load)
     margin: 0 auto;
   }
   .hero-info {
+    display: flex;
+    flex-direction: column;
     padding-top: 0;
   }
+  .media-kicker {
+    order: 1;
+  }
   .detail-title {
+    order: 2;
     font-size: 22px;
     line-height: 1.4;
     margin: 9px 0 12px;
   }
   .meta-line {
+    order: 4;
     font-size: 12px;
     gap: 9px 14px;
-    margin: 0 0 14px;
+    margin: 0 0 8px;
   }
   .tag {
     min-height: 44px;
   }
   .primary-actions {
+    order: 3;
     gap: 8px;
     margin: 0 0 12px;
   }
@@ -1499,6 +1507,7 @@ watch(() => props.id, load)
     flex: 1 1 auto;
   }
   .hero-info :deep(.external-players) {
+    order: 5;
     margin: 6px 0 0;
     padding: 0;
     border: 0;

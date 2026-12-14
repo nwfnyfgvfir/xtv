@@ -256,8 +256,8 @@ async function toggleFav(e: Event) {
 .fav-badge {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--poster-fav-bg);
   color: var(--poster-fav-fg);
