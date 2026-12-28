@@ -28,6 +28,7 @@ from app.services.images import (
     site_image_path,
     site_image_url,
     store_image_bytes,
+    stored_image_name,
     validate_proxy_url,
 )
 
@@ -160,7 +161,9 @@ def read_saved_image(db: Session, url: str) -> tuple[str, bytes] | None:
         with path.open("rb") as file:
             body = file.read(MAX_IMAGE_BYTES + 1)
         content_type = image_content_type(body)
-        if content_type and len(body) <= MAX_IMAGE_BYTES:
+        # A truncated file can retain a valid image header. Do not serve the
+        # same broken bytes again when the browser falls back to the proxy.
+        if content_type and stored_image_name(body) == row.local_name:
             return content_type, body
     except OSError:
         pass
@@ -170,11 +173,16 @@ def read_saved_image(db: Session, url: str) -> tuple[str, bytes] | None:
     return None
 
 
-def save_queued_image(db: Session, url: str, body: bytes) -> None:
+def save_queued_image(db: Session, url: str, body: bytes, *, from_cache: bool = False) -> None:
     """Persist proxy responses for known library artwork, never arbitrary proxy URLs."""
     try:
         row = db.get(ImageBackup, image_key(url))
         if row is None:
+            return
+        if from_cache and row.status == "done":
+            # Repair the same file only. The worker may have saved newer art.
+            if row.local_name == stored_image_name(body):
+                store_image_bytes(body)
             return
         local = store_image_bytes(body)
         if not local:

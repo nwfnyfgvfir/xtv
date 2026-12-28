@@ -361,18 +361,18 @@ def test_search_aborts_the_previous_query_without_waiting_for_libraries(page, ap
     page.route("**/api/libraries/query/**", lambda route: None)
     page.route("**/api/media/query/**", delay_first)
     with page.expect_request(is_first_query):
-        page.goto(app_url + "/search?q=SMOKE-001", wait_until="domcontentloaded")
+        page.goto(app_url + "/?q=SMOKE-001", wait_until="domcontentloaded")
 
-    entry = page.get_by_placeholder("番号 / 标题 / 文件名")
+    entry = page.get_by_role("searchbox")
     entry.fill("SMOKE-002")
     with page.expect_event("requestfailed", is_first_query):
         entry.press("Enter")
-    expect(page).to_have_url(app_url + "/search?q=SMOKE-002")
+    expect(page).to_have_url(app_url + "/?q=SMOKE-002")
     expect(page.locator("[data-media-id] h3")).to_have_text("SMOKE-002")
 
 
 def test_search_uses_one_input_and_keeps_the_active_scope(page, app_url):
-    page.goto(app_url + "/search?q=SMOKE-001&library=2", wait_until="domcontentloaded")
+    page.goto(app_url + "/?q=SMOKE-001&library=2", wait_until="domcontentloaded")
     expect(page.get_by_role("searchbox")).to_have_count(1)
     expect(page.get_by_text("没有找到与「SMOKE-001」匹配的影片", exact=True)).to_be_visible()
     entry = page.get_by_role("searchbox")
@@ -381,20 +381,19 @@ def test_search_uses_one_input_and_keeps_the_active_scope(page, app_url):
     expect(page.locator("[data-media-id] h3")).to_have_text("SMOKE-002")
     assert parse_qs(urlsplit(page.url).query) == {"q": ["SMOKE-002"], "library": ["2"]}
 
-    tab = page.get_by_role("group", name="搜索类型")
-    actor_tab = tab.get_by_role("button", name="演员")
-    actor_tab.click()
-    expect(actor_tab).to_have_attribute("aria-pressed", "true")
-    entry.fill("示例演员")
-    entry.press("Enter")
-    expect(page.get_by_text("没有找到与「示例演员」匹配的演员", exact=True)).to_be_visible()
-    assert parse_qs(urlsplit(page.url).query) == {"tab": ["actors"], "q": ["示例演员"]}
-
     entry.fill("SMOKE-001")
-    tab.get_by_role("button", name="媒体").click()
+    entry.press("Enter")
     expect(page.get_by_text("没有找到与「SMOKE-001」匹配的影片", exact=True)).to_be_visible()
     page.get_by_role("button", name="搜索全部媒体库").click()
     expect(page.locator("[data-media-id] h3")).to_have_text("SMOKE-001")
+    expect(page.locator('a[href="/search"]')).to_have_count(0)
+    page.get_by_role("navigation", name="主导航").get_by_role("link", name="演员").click()
+    expect(entry).to_have_count(1)
+    expect(entry).to_have_value("")
+    entry.fill("示例演员")
+    expect(page.get_by_text("没有找到与「示例演员」匹配的演员", exact=True)).to_be_visible()
+    expect(page).to_have_url(re.compile(r"/actors\?q="))
+    assert parse_qs(urlsplit(page.url).query) == {"q": ["示例演员"]}
 
 
 def test_empty_scan_keeps_favorites_and_progress_until_confirmed(page, tmp_path):
@@ -652,13 +651,14 @@ def test_settings_leave_guard_keeps_drafts_and_saves_before_logout(page, tmp_pat
             else:
                 route.continue_()
 
-        page.route("**/api/settings", fail_save)
+        settings_url = re.compile(r"/api/settings(?:\?.*)?$")
+        page.route(settings_url, fail_save)
         favorites.click()
         leave.get_by_role("button", name="保存并离开").click()
         expect(page.get_by_text("测试保存失败", exact=True)).to_be_visible()
         expect(page).to_have_url(url + "/settings")
         expect(field).to_have_value(changed)
-        page.unroute("**/api/settings", fail_save)
+        page.unroute(settings_url, fail_save)
 
         favorites.click()
         leave.get_by_role("button", name="放弃修改").click()

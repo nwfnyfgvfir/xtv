@@ -3,7 +3,22 @@ import Artplayer from 'artplayer'
 import type { PlayInfo } from '@/api/types'
 
 const BUFFER_HINT_MS = 600
-const LOAD_TIMEOUT_MS = 12_000
+const NO_PROGRESS_MS = 30_000
+
+function mediaProgress(video: HTMLVideoElement) {
+  const position = video.currentTime
+  const ranges = video.buffered
+  let buffered = 0
+  let playableEnd = 0
+  for (let i = 0; i < ranges.length; i++) {
+    const start = ranges.start(i)
+    const end = ranges.end(i)
+    buffered += end - start
+    // After a seek the active range need not be the last one.
+    if (start <= position && position <= end) playableEnd = end
+  }
+  return { position, buffered, playableEnd, ready: video.readyState }
+}
 
 type PlaybackStatus = {
   target: HTMLElement
@@ -18,6 +33,7 @@ export function usePlaybackRecovery(resolvePlay: () => Promise<PlayInfo>) {
     const { $video: video, $player: target } = art.template
     let hintTimer: number | undefined
     let timeout: number | undefined
+    let observed: ReturnType<typeof mediaProgress> | undefined
     let noticeTimer: number | undefined
     let attempts = 0
     let interrupted: { position: number; paused: boolean } | undefined
@@ -37,6 +53,7 @@ export function usePlaybackRecovery(resolvePlay: () => Promise<PlayInfo>) {
       window.clearTimeout(hintTimer)
       window.clearTimeout(timeout)
       timeout = undefined
+      observed = undefined
       playbackStatus.value = undefined
     }
 
@@ -46,17 +63,54 @@ export function usePlaybackRecovery(resolvePlay: () => Promise<PlayInfo>) {
       playbackStatus.value = { target, message, retry }
     }
 
+    function showBufferHint() {
+      playbackStatus.value = { target, message: art.isReady ? '正在缓冲…' : '正在加载视频…' }
+    }
+
+    function armDeadline() {
+      window.clearTimeout(timeout)
+      timeout = window.setTimeout(() => {
+        // Recheck the media element in case progress events were delayed.
+        if (!observed || trackProgress()) return
+        timeout = undefined
+        art.loading.show = false
+        // Browsers can withhold every progress event until the file header is parsed.
+        const message = video.readyState === HTMLMediaElement.HAVE_NOTHING
+          ? '仍在加载，可继续等待'
+          : '30 秒未见缓冲进展'
+        playbackStatus.value = { target, message, retry }
+      }, NO_PROGRESS_MS)
+    }
+
+    function trackProgress(event?: Event) {
+      if (!observed) return false
+      const next = mediaProgress(video)
+      // Before the first time range appears, only the browser knows about incoming bytes.
+      const receiving = event?.type === 'progress' && event.isTrusted && !next.buffered &&
+        video.networkState === HTMLMediaElement.NETWORK_LOADING
+      if (!receiving && next.ready <= observed.ready && next.buffered <= observed.buffered &&
+          next.playableEnd <= observed.playableEnd && next.position <= observed.position) return false
+
+      // Ignore repeated events and readiness fluctuations during the same stall.
+      observed.ready = Math.max(observed.ready, next.ready)
+      observed.buffered = Math.max(observed.buffered, next.buffered)
+      observed.playableEnd = Math.max(observed.playableEnd, next.playableEnd)
+      observed.position = Math.max(observed.position, next.position)
+      if (timeout === undefined) showBufferHint()
+      armDeadline()
+      return true
+    }
+
     function waitForVideo() {
-      // Repeated waiting/stalled events must not extend the same deadline.
-      if (timeout !== undefined || video.error || playbackStatus.value) return
-      hintTimer = window.setTimeout(() => {
-        playbackStatus.value = { target, message: art.isReady ? '正在缓冲…' : '正在加载视频…' }
-      }, BUFFER_HINT_MS)
-      timeout = window.setTimeout(() => failed('视频加载超时'), LOAD_TIMEOUT_MS)
+      if (observed || video.error || playbackStatus.value) return
+      observed = mediaProgress(video)
+      hintTimer = window.setTimeout(showBufferHint, BUFFER_HINT_MS)
+      armDeadline()
     }
 
     async function retry() {
       if (art.isLock || !playbackStatus.value?.retry) return
+      clear()
       const request = { target, message: '正在重新获取播放地址…' }
       playbackStatus.value = request
       try {
@@ -77,12 +131,19 @@ export function usePlaybackRecovery(resolvePlay: () => Promise<PlayInfo>) {
       waitForVideo()
     })
     art.on('video:waiting', waitForVideo)
-    art.on('video:seeking', waitForVideo)
+    art.on('video:progress', trackProgress)
+    art.on('video:loadeddata', trackProgress)
+    art.on('video:timeupdate', trackProgress)
+    art.on('video:seeking', () => {
+      if (observed && video.currentTime !== observed.position) clear()
+      waitForVideo()
+    })
     art.on('video:stalled', () => {
       if (!video.paused && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) waitForVideo()
     })
     art.on('video:seeked', () => {
       if (video.paused || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) clear()
+      else trackProgress()
     })
     art.on('video:playing', clear)
     art.on('video:ended', clear)
@@ -111,6 +172,7 @@ export function usePlaybackRecovery(resolvePlay: () => Promise<PlayInfo>) {
       }
     })
     art.on('video:loadedmetadata', () => {
+      trackProgress()
       if (video.seekable.length) restorePosition()
     })
     art.on('video:canplay', () => {

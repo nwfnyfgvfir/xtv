@@ -38,3 +38,14 @@ Thumbs.db
 *.tasks.lock
 *.tasks.cancel
 backend/tests/
+# Local browser and pytest checks
+/tests/test_*.py
+/tests/screenshots/
+/test-results/
+/playwright-report/
+/frontend/test-results/
+/frontend/playwright-report/
+/frontend/coverage/
+/.coverage
+/.coverage.*
+/htmlcov/

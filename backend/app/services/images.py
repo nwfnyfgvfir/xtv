@@ -296,6 +296,13 @@ def remote_proxy_url(url: str, template: str, *, provider: str | None = None,
         lambda match: quote(str(values[match.group(1)]), safe=''), tpl)
 
 
+def prefer_local_images() -> bool:
+    """Only the external template takes priority over a completed local backup."""
+    from app.config import get_settings
+
+    return (get_settings().image_proxy_mode or "site").strip().lower() != "external"
+
+
 def rewrite_image_url(
     url: str | None,
     *,
@@ -313,13 +320,10 @@ def rewrite_image_url(
     if not (url.startswith("http://") or url.startswith("https://")):
         return url
 
-    from app.config import get_settings
+    if not prefer_local_images():
+        from app.config import get_settings
 
-    s = get_settings()
-    mode = (s.image_proxy_mode or "site").strip().lower()
-
-    if mode == "external":
-        out = remote_proxy_url(url, s.image_external_proxy_url,
+        out = remote_proxy_url(url, get_settings().image_external_proxy_url,
             provider=provider, provider_id=provider_id, quality=quality)
         if out:
             return out

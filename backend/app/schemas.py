@@ -65,6 +65,7 @@ class ActorOut(BaseModel):
     provider_id: str | None = None
     image_url: str | None = None
     image_local_url: str | None = None
+    prefer_local_images: bool = False
     favorited: bool = False
 
 
@@ -91,6 +92,7 @@ class MediaListItem(BaseModel):
     cover_local_url: str | None = None
     thumb_local_url: str | None = None
     backdrop_local_url: str | None = None
+    prefer_local_images: bool = False
     card_image_urls: list[str] = Field(default_factory=list)
     source_type: str
     provider: str | None = None

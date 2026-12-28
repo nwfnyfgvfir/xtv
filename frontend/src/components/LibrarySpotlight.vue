@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { MediaListItem } from '@/api/types'
-import { mediaImageCandidates } from '@/utils/imageCandidates'
+import { backdropImageCandidates, mediaImageCandidates } from '@/utils/imageCandidates'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
@@ -19,14 +19,14 @@ const slides = computed(() => {
     mediaImageCandidates(item).some(url => url?.trim() && !failed.value.has(url)),
   )
   const widescreen = withArt.filter(item =>
-    [item.backdrop_url, item.backdrop_local_url].some(url => url?.trim() && !failed.value.has(url)),
+    backdropImageCandidates(item).some(url => url?.trim() && !failed.value.has(url)),
   )
   return (widescreen.length ? widescreen : withArt).slice(0, 5)
 })
 const index = computed(() => Math.max(0, slides.value.findIndex(item => item.id === selected.value)))
 const film = computed(() => slides.value[index.value])
 const title = computed(() => film.value?.title?.trim() || film.value?.number || film.value?.filename || '')
-const backdrops = computed(() => [film.value?.backdrop_url, film.value?.backdrop_local_url])
+const backdrops = computed(() => backdropImageCandidates(film.value))
 const src = computed(() =>
   [...backdrops.value, ...mediaImageCandidates(film.value)]
     .find(url => url?.trim() && !failed.value.has(url)) || '',

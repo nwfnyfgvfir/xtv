@@ -1146,7 +1146,7 @@ onBeforeUnmount(() => {
             <p v-if="imageProxyError" class="section-note" role="alert">{{ imageProxyError }}；不会自动改用本站代理。</p>
           </el-form>
           <p class="section-note">
-            本站代理优先复用永久备份，缺失时获取原图；远程代理按模板加载，失败后使用本地备份。来源仅提供内嵌图片时，直接使用本地图片。
+            本站代理优先直读本地备份。没有备份或加载失败时，改用本站代理获取图片。远程代理优先使用模板地址，失败后再读本地备份。
           </p>
           <h3 class="group-label">远程图片备份</h3>
           <div class="backup-group">

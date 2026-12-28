@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Actor } from '@/api/types'
+import { actorImageCandidates } from '@/utils/imageCandidates'
 import { monogramChar } from '@/utils/monogram'
 import FallbackImage from './FallbackImage.vue'
 
-const props = defineProps<{ actor: Pick<Actor, 'name' | 'image_url' | 'image_local_url'> }>()
+const props = defineProps<{ actor: Pick<Actor, 'name' | 'prefer_local_images' | 'image_url' | 'image_local_url'> }>()
 const tones = [205, 169, 252, 16, 222, 331, 192, 143]
 const hue = computed(() => tones[Array.from(props.actor.name).reduce(
   (n, ch) => (n * 31 + ch.charCodeAt(0)) % tones.length, 0,
@@ -13,7 +14,7 @@ const hue = computed(() => tones[Array.from(props.actor.name).reduce(
 
 <template>
   <span class="actor-portrait">
-    <FallbackImage :urls="[actor.image_url, actor.image_local_url]" :alt="actor.name" width="160" height="160">
+    <FallbackImage :urls="actorImageCandidates(actor)" :alt="actor.name" width="160" height="160">
       <span class="initial" :style="{ '--tone': hue }" aria-hidden="true">
         {{ monogramChar({ title: actor.name }) }}
       </span>

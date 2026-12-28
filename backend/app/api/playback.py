@@ -487,7 +487,7 @@ async def scraped_image(name: str, variant: Literal["card"] | None = None):
 
 
 def _lookup_image(db: Session, url: str, user: dict | None, sig: str | None) -> tuple[str, bytes] | None:
-    from app.services.image_backups import is_known_backup_url, read_saved_image
+    from app.services.image_backups import is_known_backup_url, read_saved_image, save_queued_image
     from app.services.images import cache_get, cache_remove, cache_set, image_content_type
 
     # Release the connection before waiting for a remote fetch or an encoder.
@@ -500,6 +500,7 @@ def _lookup_image(db: Session, url: str, user: dict | None, sig: str | None) -> 
         if cached:
             _, body = cached
             if content_type := image_content_type(body):
+                save_queued_image(db, url, body, from_cache=True)
                 return content_type, body
             cache_remove(url)
         saved = read_saved_image(db, url)

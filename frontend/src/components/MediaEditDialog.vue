@@ -6,6 +6,8 @@ import AppIcon from './AppIcon.vue'
 import { getMedia, listActors, updateMediaMetadata, uploadMediaCover } from '@/api/media'
 import type { MediaDetail, MediaMetadataFields, MediaMetadataUpdate } from '@/api/types'
 import { getErrorMessage } from '@/utils/errors'
+import { useCoverImage } from '@/composables/useCoverImage'
+import { coverImageCandidates } from '@/utils/imageCandidates'
 
 const props = defineProps<{
   modelValue: boolean
@@ -37,6 +39,9 @@ const tagInput = ref('')
 const actorInput = ref('')
 const coverFile = ref<File | null>(null)
 const coverPreviewUrl = ref('')
+const { src: previewSrc, onError: onPreviewError } = useCoverImage(() =>
+  coverPreviewUrl.value ? [coverPreviewUrl.value] : coverImageCandidates(props.media),
+)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 type EditValues = Required<MediaMetadataFields>
@@ -284,9 +289,10 @@ async function onSave() {
       >
         <div class="cover-preview-box" @click="triggerFilePick">
           <img
-            v-if="coverPreviewUrl || media.cover_url || media.cover_local_url"
-            :src="coverPreviewUrl || media.cover_url || media.cover_local_url || ''"
+            v-if="previewSrc"
+            :src="previewSrc"
             alt="封面预览"
+            @error="onPreviewError"
           />
           <div v-else class="cover-empty">
             <AppIcon name="image" :size="24" />

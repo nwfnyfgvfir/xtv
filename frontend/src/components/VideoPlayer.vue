@@ -879,7 +879,11 @@ watch(currentTheme, (next) => {
 }
 .playback-status.actionable {
   top: 50%;
+  width: max-content;
   padding: 6px 6px 6px 16px;
+}
+.playback-status.actionable span {
+  white-space: normal;
 }
 .playback-status button {
   padding: 0 14px;

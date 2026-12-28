@@ -38,6 +38,7 @@ export interface MediaListItem {
   cover_local_url?: string | null
   thumb_local_url?: string | null
   backdrop_local_url?: string | null
+  prefer_local_images: boolean
   card_image_urls?: string[]
   source_type: string
   provider?: string | null
@@ -57,6 +58,7 @@ export interface Actor {
   provider_id?: string | null
   image_url?: string | null
   image_local_url?: string | null
+  prefer_local_images: boolean
   media_count?: number
   favorited?: boolean
 }
