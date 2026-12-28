@@ -40,6 +40,7 @@ def _actor_item(
     media_count: int = 0,
     favorited: bool = False,
     *,
+    first_release_date: str | None = None,
     backup_map: dict[str, str] | None = None,
 ) -> ActorListItem:
     return ActorListItem(
@@ -49,6 +50,7 @@ def _actor_item(
         provider_id=actor.provider_id,
         **actor_image_urls(actor, backup_map=backup_map),
         media_count=media_count,
+        first_release_date=first_release_date,
         favorited=favorited,
     )
 
@@ -98,7 +100,7 @@ def list_actors(
     media_count_col = func.coalesce(count_sub.c.cnt, 0)
     debut_col = debut_sub.c.debut_date
     query = (
-        db.query(Actor, media_count_col.label("media_count"))
+        db.query(Actor, media_count_col.label("media_count"), debut_col)
         .outerjoin(count_sub, Actor.id == count_sub.c.actor_id)
         .outerjoin(debut_sub, Actor.id == debut_sub.c.actor_id)
     )
@@ -111,7 +113,7 @@ def list_actors(
         .limit(page_size)
         .all()
     )
-    actor_objs = [actor for actor, _ in rows]
+    actor_objs = [actor for actor, _, _ in rows]
     actor_ids = [actor.id for actor in actor_objs]
     backup_map = preload_actor_backups(db, actor_objs)
     fav_ids: set[int] = set()
@@ -123,8 +125,11 @@ def list_actors(
             .all()
         }
     items = [
-        _actor_item(actor, int(cnt or 0), favorited=actor.id in fav_ids, backup_map=backup_map)
-        for actor, cnt in rows
+        _actor_item(
+            actor, int(cnt or 0), favorited=actor.id in fav_ids,
+            first_release_date=first_release, backup_map=backup_map,
+        )
+        for actor, cnt, first_release in rows
     ]
     return PaginatedActors(items=items, total=total, page=page, page_size=page_size)
 

@@ -1,42 +1,43 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
-import TaskPanel from '@/components/TaskPanel.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { refreshTasks, startTaskPolling, stopTaskPolling, useTasks } from '@/composables/useTasks'
 import { setupAuthInterceptor, useAuth } from '@/composables/useAuth'
 import { logoutToLogin } from '@/router'
-import { APP_VERSION } from '@/utils/version'
+import HeaderSearch from '@/components/HeaderSearch.vue'
+import TvMark from '@/components/TvMark.vue'
 
 const route = useRoute()
 const router = useRouter()
 const { authEnabled, isAuthenticated, ready } = useAuth()
 const { activeTasks, panelOpen } = useTasks()
+const TaskPanel = defineAsyncComponent(() => import('@/components/TaskPanel.vue'))
+// Keep the drawer mounted after first use so closing restores focus and scroll.
+const panelMounted = ref(panelOpen.value)
+watch(panelOpen, () => { panelMounted.value = true }, { once: true })
 const navigating = ref(false)
-const searchQuery = ref(typeof route.query.q === 'string' ? route.query.q : '')
-const KEEP_ALIVE_NAMES = ['LibraryView', 'SearchView', 'ActorsView', 'FavoritesView']
+const KEEP_ALIVE_NAMES = ['LibraryView', 'ActorsView', 'FavoritesView']
 const navigation = [
   { key: 'library', label: '媒体库', path: '/', icon: 'grid' },
   { key: 'actors', label: '演员', path: '/actors', icon: 'users' },
   { key: 'favorites', label: '收藏', path: '/favorites', icon: 'heart' },
-  { key: 'search', label: '搜索', path: '/search', icon: 'search' },
   { key: 'settings', label: '设置', path: '/settings', icon: 'settings' },
 ] as const
 const active = computed(() => {
   if (route.path.startsWith('/settings') || route.path.startsWith('/duplicates')) return 'settings'
-  if (route.path.startsWith('/search')) return 'search'
   if (route.path.startsWith('/actors')) return 'actors'
   if (route.path.startsWith('/favorites')) return 'favorites'
   return 'library'
 })
-const pageLabel = computed(() => {
-  if (route.name === 'detail') return '影片详情'
-  if (route.name === 'actor-detail') return '演员详情'
-  if (route.name === 'duplicates') return '重复影片'
-  return navigation.find((item) => item.key === active.value)?.label || '媒体库'
-})
+const activeIndex = computed(() => navigation.findIndex((item) => item.key === active.value))
 const showChrome = computed(() => route.name !== 'login')
+const scrolled = ref(window.scrollY > 12)
+function onScroll() {
+  scrolled.value = window.scrollY > 12
+}
+window.addEventListener('scroll', onScroll, { passive: true })
 watch(
   [ready, isAuthenticated, showChrome],
   ([loaded, authenticated, visible]) => {
@@ -51,6 +52,7 @@ function reconnectTasks() {
 window.addEventListener('online', reconnectTasks)
 document.addEventListener('visibilitychange', reconnectTasks)
 onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onScroll)
   stopTaskPolling()
   window.removeEventListener('online', reconnectTasks)
   document.removeEventListener('visibilitychange', reconnectTasks)
@@ -59,25 +61,17 @@ onBeforeUnmount(() => {
 setupAuthInterceptor(() => {
   if (route.name !== 'login') router.push({ name: 'login', query: { redirect: route.fullPath } })
 })
+let progressTimer: number | undefined
 router.beforeEach(() => {
-  navigating.value = true
+  window.clearTimeout(progressTimer)
+  progressTimer = window.setTimeout(() => { navigating.value = true }, 200)
 })
-router.afterEach(() => {
-  setTimeout(() => {
-    navigating.value = false
-  }, 200)
-})
-watch(
-  () => route.query.q,
-  (value) => {
-    if (route.name === 'search') searchQuery.value = typeof value === 'string' ? value : ''
-  },
-)
-
-function onSearch() {
-  const q = searchQuery.value.trim()
-  router.push({ name: 'search', query: q ? { q } : {} })
+function finishNavigation() {
+  window.clearTimeout(progressTimer)
+  navigating.value = false
 }
+router.afterEach(finishNavigation)
+router.onError(finishNavigation)
 </script>
 
 <template>
@@ -85,62 +79,20 @@ function onSearch() {
     <div class="route-progress" :class="{ on: navigating }" aria-hidden="true">
       <div class="bar" />
     </div>
-    <aside v-if="showChrome" class="sidebar">
-      <router-link to="/" class="brand" aria-label="TV 媒体库首页">
-        <span class="brand-mark">tv<span>·</span></span>
-        <span class="brand-text">私人影音库<small>YOUR PRIVATE COLLECTION</small></span>
-      </router-link>
-      <p class="nav-label">我的空间</p>
-      <nav class="side-navigation" aria-label="主导航">
-        <router-link
-          v-for="item in navigation.slice(0, 4)"
-          :key="item.key"
-          :to="item.path"
-          class="nav-item"
-          :class="{ active: active === item.key }"
-          :aria-current="active === item.key ? 'page' : undefined"
-        >
-          <AppIcon :name="item.icon" :size="19" /><span>{{ item.label }}</span>
-          <span v-if="active === item.key" class="active-indicator" />
-        </router-link>
-      </nav>
-      <div class="sidebar-bottom">
-        <router-link
-          to="/settings"
-          class="nav-item"
-          :class="{ active: active === 'settings' }"
-          :aria-current="active === 'settings' ? 'page' : undefined"
-        >
-          <AppIcon name="settings" :size="19" /><span>设置</span>
-        </router-link>
-        <div class="sidebar-note">
-          <AppIcon name="server" :size="16" /><span
-            >自托管影音<span class="version">{{ APP_VERSION }}</span></span
-          >
-        </div>
-      </div>
-    </aside>
-
     <div class="app-content">
-      <header v-if="showChrome" class="topbar" :class="{ 'on-search': route.name === 'search' }">
-        <router-link to="/" class="mobile-brand" aria-label="媒体库首页"
-          >tv<span>·</span></router-link
-        >
-        <div class="breadcrumb">
-          <span>我的空间</span><AppIcon name="chevron" :size="13" /><span>{{ pageLabel }}</span>
-        </div>
-        <form v-if="route.name !== 'search'" class="global-search" role="search" @submit.prevent="onSearch">
-          <AppIcon name="search" :size="18" />
-          <input
-            v-model="searchQuery"
-            type="search"
-            aria-label="全局搜索"
-            placeholder="搜索番号、标题或文件名"
-          />
-          <button type="submit" aria-label="开始搜索" class="search-submit">
-            <AppIcon name="chevron" :size="16" />
-          </button>
-        </form>
+      <header v-if="showChrome" class="topbar" :class="{ scrolled }">
+        <router-link to="/" class="brand" aria-label="映序 媒体库首页">
+          <TvMark />
+        </router-link>
+        <nav class="desktop-nav" aria-label="主导航">
+          <router-link
+            v-for="item in navigation"
+            :key="item.key"
+            :to="item.path"
+            :aria-current="active === item.key ? 'page' : undefined"
+          >{{ item.label }}</router-link>
+        </nav>
+        <HeaderSearch />
         <div class="header-tools">
           <button
             class="icon-button task-button"
@@ -153,7 +105,7 @@ function onSearch() {
               activeTasks.length
             }}</span>
           </button>
-          <ThemeSwitcher />
+          <ThemeSwitcher compact />
           <button
             v-if="authEnabled && isAuthenticated"
             class="icon-button"
@@ -176,7 +128,12 @@ function onSearch() {
       </main>
     </div>
 
-    <nav v-if="showChrome" class="bottom-nav" aria-label="手机主导航">
+    <nav
+      v-if="showChrome && route.name"
+      class="bottom-nav"
+      :style="{ '--active-index': activeIndex }"
+      aria-label="手机主导航"
+    >
       <router-link
         v-for="item in navigation"
         :key="item.key"
@@ -187,387 +144,220 @@ function onSearch() {
         <AppIcon :name="item.icon" :size="20" /><span>{{ item.label }}</span>
       </router-link>
     </nav>
-    <TaskPanel v-if="showChrome" />
+    <TaskPanel v-if="showChrome && panelMounted" />
   </div>
 </template>
 
 <style scoped>
 .app-shell {
+  --topbar-height: 76px;
+  --nav-fg: var(--text);
+  --nav-muted: var(--muted);
+  --nav-glass: color-mix(in srgb, var(--text) 9%, transparent);
   min-height: 100dvh;
 }
-.sidebar {
-  position: fixed;
-  inset: 0 auto 0 0;
-  width: 224px;
-  display: flex;
-  flex-direction: column;
-  padding: 28px 16px 20px;
-  background: var(--sidebar-bg);
-  border-right: 1px solid var(--border-subtle);
-  z-index: var(--z-nav);
-  transition:
-    background-color var(--dur-2) var(--ease-out),
-    border-color var(--dur-2) var(--ease-out);
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 10px;
-  margin-bottom: 30px;
-  border-radius: var(--radius-md);
-  transition: background-color var(--dur-2) var(--ease-out);
-}
-.brand:hover {
-  background: var(--panel-hover);
-}
-.brand-mark,
-.mobile-brand {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 36px;
-  letter-spacing: -0.07em;
-  line-height: 1;
-  color: var(--text);
-}
-.brand-mark > span,
-.mobile-brand > span {
-  color: var(--accent);
-}
-.brand-text {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.brand-text small {
-  display: block;
-  font-size: 7px;
-  letter-spacing: 0.11em;
-  color: var(--faint);
-  margin-top: 5px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.nav-label {
-  margin: 0 12px 10px;
-  color: var(--faint);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-.side-navigation {
-  display: grid;
-  gap: 5px;
-}
-.nav-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 0 13px;
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
-  transition:
-    background-color var(--dur-2) var(--ease-out),
-    color var(--dur-2) var(--ease-out);
-}
-.nav-item:hover {
-  color: var(--text);
-  background: var(--panel-hover);
-}
-.nav-item.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  font-weight: 600;
-}
-.nav-item.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
-}
-.active-indicator {
-  margin-left: auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 8px var(--accent-glow);
-}
-.sidebar-bottom {
-  margin-top: auto;
-  display: grid;
-  gap: 16px;
-}
-.sidebar-note {
-  border-top: 1px solid var(--border-subtle);
-  padding: 16px 12px 0;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  color: var(--faint);
-  font-size: 11px;
-}
-.version {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  margin-top: 2px;
-  color: var(--muted);
-}
-.with-navigation .app-content {
-  margin-left: 224px;
-}
 .topbar {
-  height: 74px;
-  padding: 0 var(--gutter);
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--topbar-bg);
-  backdrop-filter: blur(16px) saturate(135%);
-  -webkit-backdrop-filter: blur(16px) saturate(135%);
   position: sticky;
   top: 0;
-  z-index: var(--z-sticky);
-  transition:
-    background-color var(--dur-2) var(--ease-out),
-    border-color var(--dur-2) var(--ease-out);
-}
-.breadcrumb {
+  z-index: var(--z-nav);
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  color: var(--faint);
-  white-space: nowrap;
+  height: var(--topbar-height);
+  padding: 0 var(--page-inset);
+  gap: 12px;
+  background: var(--topbar-bg);
+  backdrop-filter: blur(26px) saturate(145%);
+  color: var(--nav-fg);
+  transition: background-color var(--dur-2), color var(--dur-2);
 }
-.breadcrumb > span:last-child {
-  color: var(--text-soft);
-  font-weight: 500;
+.app-content:has(.cinema-stage) .topbar:not(.scrolled) {
+  --nav-fg: white;
+  --nav-muted: rgb(255 255 255 / 82%);
+  --nav-glass: rgb(255 255 255 / 15%);
+  background: linear-gradient(to bottom, rgb(0 0 0 / 54%), transparent);
+  backdrop-filter: none;
 }
-.global-search {
-  margin-left: auto;
-  width: min(380px, 38vw);
-  min-width: 0;
-  height: 38px;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 0 8px 0 13px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--faint);
-  transition:
-    border-color var(--dur-1) var(--ease-out),
-    box-shadow var(--dur-1) var(--ease-out),
-    background-color var(--dur-1) var(--ease-out);
-}
-.global-search:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-glow);
-  background: var(--panel);
-}
-.global-search input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  padding: 0;
-  color: var(--text);
-  font-size: 12px;
-  background: transparent;
-}
-.global-search input::placeholder {
-  color: var(--faint);
-}
-.global-search input:focus-visible {
-  outline: none;
-}
-.search-submit {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
+.brand {
   display: grid;
-  place-items: center;
-  height: 28px;
-  width: 28px;
-  cursor: pointer;
-  border-radius: 5px;
-  flex-shrink: 0;
+  align-items: center;
+  min-height: 44px;
+  margin-right: clamp(12px, 2vw, 36px);
+  border-radius: 10px;
 }
-.search-submit:hover {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
+.desktop-nav,
 .header-tools {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
-.topbar.on-search .header-tools {
-  margin-left: auto;
+.desktop-nav {
+  margin-right: auto;
 }
-.icon-button {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--muted);
-  cursor: pointer;
-  transition:
-    background-color var(--dur-1) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out);
+.desktop-nav a {
+  padding: 0 19px;
+  line-height: 44px;
+  border-radius: 30px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--nav-muted);
+  transition: background-color var(--dur-2), color var(--dur-2);
 }
+.desktop-nav a[aria-current],
+.desktop-nav a:hover,
 .icon-button:hover {
-  background: var(--panel-hover);
-  border-color: var(--border-strong);
+  color: var(--nav-fg);
+  background: var(--nav-glass);
+}
+.icon-button,
+.header-tools :deep(.compact .theme-trigger) {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.header-tools :deep(.compact .theme-trigger:hover),
+.header-tools :deep(.compact.open .theme-trigger) {
+  background: var(--nav-glass);
+}
+.header-tools :deep(.theme-popover) {
   color: var(--text);
 }
-.task-button {
-  position: relative;
+.header-tools :deep(.compact .trigger-dot) {
+  display: none;
 }
 .task-badge {
   position: absolute;
-  top: -3px;
-  right: -3px;
-  min-width: 16px;
+  top: 1px;
+  right: 0;
+  min-width: 17px;
   padding: 1px 4px;
-  border-radius: 9px;
-  font-size: 9px;
+  border-radius: 10px;
+  font-size: 10px;
   font-weight: 700;
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 2px 6px var(--accent-glow);
 }
 .login-link {
-  font-size: 12px;
-  color: var(--muted);
   white-space: nowrap;
+  font-size: 13px;
 }
-.main {
-  min-width: 0;
-}
-.bottom-nav,
-.mobile-brand {
+.bottom-nav {
   display: none;
 }
-@media (max-width: 1100px) and (min-width: 861px) {
-  .sidebar {
-    width: 190px;
-    padding-left: 12px;
-    padding-right: 12px;
+@media (max-width: 860px) {
+  .app-shell {
+    --topbar-height: 64px;
   }
-  .with-navigation .app-content {
-    margin-left: 190px;
+  .desktop-nav {
+    display: none;
   }
   .brand {
-    gap: 9px;
-    padding: 0 8px;
-  }
-  .brand-text small {
-    font-size: 6px;
-  }
-  .topbar {
-    gap: 14px;
-  }
-  .breadcrumb > span:first-child,
-  .breadcrumb > .app-icon {
-    display: none;
-  }
-}
-@media (max-width: 860px) {
-  .sidebar {
-    display: none;
+    margin-right: auto;
   }
   .with-navigation .app-content {
-    margin-left: 0;
-    padding-bottom: calc(74px + env(safe-area-inset-bottom));
+    padding-bottom: calc(86px + env(safe-area-inset-bottom));
   }
-  .topbar {
-    height: 68px;
-    gap: 14px;
-    padding: 0 18px;
-  }
-  .mobile-brand {
-    display: block;
-    font-size: 31px;
-    flex-shrink: 0;
-    padding-bottom: 4px;
-  }
-  .breadcrumb {
-    display: none;
-  }
-  .global-search {
-    margin-left: 0;
-    flex: 1;
-    width: auto;
-    height: 44px;
-  }
-  .icon-button {
-    width: 44px;
-    height: 44px;
+  :global(html:has(.with-navigation)) {
+    scroll-padding-bottom: calc(86px + env(safe-area-inset-bottom));
   }
   .bottom-nav {
     position: fixed;
-    inset: auto 0 0;
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--border-subtle);
-    background: var(--bottom-nav-bg);
-    backdrop-filter: blur(16px) saturate(135%);
-    -webkit-backdrop-filter: blur(16px) saturate(135%);
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(440px, calc(100% - 32px));
     z-index: var(--z-nav);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 5px;
+    border: 1px solid color-mix(in srgb, var(--text) 13%, transparent);
+    border-radius: 40px;
+    background: var(--bottom-nav-bg);
+    box-shadow: 0 6px 25px #0002, inset 0 1px 0 #ffffff19;
+    -webkit-backdrop-filter: blur(24px) saturate(165%);
+    backdrop-filter: blur(24px) saturate(165%);
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .bottom-nav {
+      background: color-mix(in srgb, var(--bottom-nav-bg) 73%, transparent);
+    }
+  }
+  .bottom-nav::before {
+    content: '';
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    left: 5px;
+    width: calc((100% - 10px) / 4);
+    transform: translateX(calc(var(--active-index) * 100%));
+    border-radius: inherit;
+    background: var(--text);
+    box-shadow: 0 2px 8px #0002;
+    transition: transform 390ms cubic-bezier(.22, .85, .25, 1.08);
+    pointer-events: none;
   }
   .bottom-nav a {
+    position: relative;
+    border-radius: inherit;
+    color: white;
+    mix-blend-mode: difference;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-direction: column;
-    gap: 5px;
-    min-height: 48px;
-    color: var(--faint);
-    font-size: 10px;
+    gap: 3px;
+    min-height: 50px;
+    opacity: .86;
+    font-size: 11px;
     font-weight: 500;
-    border-radius: var(--radius-sm);
-    transition:
-      color var(--dur-1) var(--ease-out),
-      background-color var(--dur-1) var(--ease-out);
   }
   .bottom-nav a.active {
-    color: var(--accent);
-    background: var(--accent-soft);
-    font-weight: 600;
+    opacity: 1;
+    font-weight: 700;
+  }
+  .bottom-nav a .app-icon {
+    transition: transform 260ms var(--ease-out), stroke-width 200ms;
+  }
+  .bottom-nav a:active .app-icon { transform: scale(.88) }
+  .bottom-nav a.active .app-icon {
+    stroke-width: 2.4;
   }
 }
-@media (max-width: 420px) {
+@media (max-width: 520px) {
   .topbar {
-    gap: 10px;
-  }
-  .global-search {
-    gap: 7px;
-    padding-left: 9px;
+    gap: 6px;
   }
   .header-tools {
-    gap: 2px;
+    gap: 0;
   }
-  .search-submit {
-    display: none;
+  .topbar:has(.header-tools > :nth-child(3)) .brand :deep(.wordmark span) { display: none }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .app-content:has(.spotlight) .topbar:not(.scrolled) {
+    --nav-fg: var(--text);
+    --nav-muted: var(--muted);
+    --nav-glass: color-mix(in srgb, var(--text) 9%, transparent);
+    background: var(--topbar-bg);
+  }
+  .app-shell {
+    --topbar-height: 54px;
+  }
+  .bottom-nav {
+    bottom: calc(5px + env(safe-area-inset-bottom));
+  }
+  .bottom-nav a {
+    flex-direction: row;
+    gap: 8px;
+    min-height: 44px;
+    font-size: 12px;
   }
 }
 </style>

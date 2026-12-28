@@ -86,6 +86,7 @@ watch(
     if (open) resetFromMedia()
     else revokePreview()
   },
+  { immediate: true },
 )
 
 onBeforeUnmount(revokePreview)

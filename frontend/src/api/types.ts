@@ -38,6 +38,7 @@ export interface MediaListItem {
   cover_local_url?: string | null
   thumb_local_url?: string | null
   backdrop_local_url?: string | null
+  card_image_urls?: string[]
   source_type: string
   provider?: string | null
   release_date?: string | null
@@ -50,6 +51,7 @@ export interface MediaListItem {
 
 export interface Actor {
   id: number
+  first_release_date?: string | null
   name: string
   provider?: string | null
   provider_id?: string | null
@@ -204,10 +206,15 @@ export type TranslateProvider = 'google' | 'bing' | 'deepl' | 'ai'
 export type MediaSort =
   'number_asc' | 'number_desc' | 'created_asc' | 'created_desc' | 'release_asc' | 'release_desc'
 
-export type ActorSort = 'media_count_desc' | 'debut_asc' | 'debut_desc'
+export type ActorSort = 'media_count_desc' | 'media_count_asc' | 'debut_asc' | 'debut_desc'
 
 export interface Settings {
   task_concurrency?: number
+  scan_event_debounce_seconds: number
+  jwt_expire_hours: number
+  stream_sign_ttl_seconds: number
+  log_level: string
+  debug: boolean
   scrape_source?: ScrapeSource
   scrape_source_priority?: ScrapeSource[]
   stash_base_url?: string

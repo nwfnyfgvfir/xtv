@@ -9,9 +9,10 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import SessionLocal, get_db
 from app.deps import require_auth
+from app.logging_setup import configure_logging
 from app.models import AppSetting
 from app.schemas import ScraperTestIn, ScraperTestOut, SettingsOut, SettingsUpdate
 from app.services.metatube import MetaTubeClient, MetaTubeError, parse_movie_provider_names
@@ -30,38 +31,13 @@ _MAX_PRIORITY = 50
 _MAX_PROVIDER_NAME_LEN = 64
 _MAX_STASH_SCRAPER_ID_LEN = 256
 
-OVERRIDE_KEYS = {
-    "task_concurrency",
-    "scrape_source",
-    "scrape_source_priority",
-    "stash_base_url",
-    "stash_api_key",
-    "stash_scraper",
-    "stash_scraper_priority",
-    "stash_fallback",
-    "metatube_base_url",
-    "metatube_token",
-    "metatube_provider",
-    "metatube_provider_priority",
-    "metatube_fallback",
-    "auto_scrape",
-    "auto_translate",
-    "translate_provider",
-    "translate_google_proxy",
-    "translate_google_proxy_url",
-    "translate_deepl_api_key",
-    "translate_deepl_api_url",
-    "translate_deepl_free",
-    "translate_deepl_proxy",
-    "translate_deepl_proxy_url",
-    "translate_ai_api_url",
-    "translate_ai_api_key",
-    "translate_ai_model",
-    "image_proxy_mode",
-    "image_external_proxy_url",
-    "image_site_base_url",
-    "scan_extensions",
-}
+OVERRIDE_KEYS = frozenset(SettingsUpdate.model_fields) - {"extra"}
+_RUNTIME_KEYS = (
+    "scan_event_debounce_seconds", "jwt_expire_hours", "stream_sign_ttl_seconds",
+    "log_level", "debug", "cors_origins",
+)
+_RESERVED_KEYS = OVERRIDE_KEYS | Settings.model_fields.keys()
+
 _RETIRED_SOURCE_SETTINGS = frozenset({
     "stashscrapers_base_url",
     "stashscrapers_token",
@@ -134,12 +110,24 @@ def apply_persisted_overrides() -> None:
 
 
 def _apply_overrides_to_runtime(db_map: dict[str, str]) -> None:
+    s = get_settings()
+    previous_logging = (s.log_level, s.debug)
+    for key in _RUNTIME_KEYS:
+        if key not in db_map:
+            continue
+        try:
+            value = getattr(SettingsUpdate.model_validate({key: db_map[key]}), key)
+        except ValueError:
+            logger.warning("Ignoring invalid stored setting %s", key)
+            continue
+        setattr(s, key, value)
+    if previous_logging != (s.log_level, s.debug):
+        configure_logging(s)
     if "task_concurrency" in db_map:
         try:
-            get_settings().task_concurrency = max(1, min(8, int(db_map["task_concurrency"])))
+            s.task_concurrency = max(1, min(8, int(db_map["task_concurrency"])))
         except ValueError:
             pass
-    s = get_settings()
     if db_map.get("scrape_source") in {"metatube", "stash"}:
         s.scrape_source = db_map["scrape_source"]
     elif s.scrape_source not in {"metatube", "stash"}:
@@ -287,76 +275,37 @@ async def _stash_providers_with_status(db: Session) -> tuple[list[str], dict[str
 async def get_app_settings(
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
+    include_providers: bool = True,
 ) -> SettingsOut:
-    s = get_settings()
     db_map = _db_map(db)
     _apply_overrides_to_runtime(db_map)
     s = get_settings()
-    token = db_map.get("metatube_token", s.metatube_token)
     extra = {
         k: v
         for k, v in db_map.items()
-        if k not in OVERRIDE_KEYS
+        if k.lower() not in _RESERVED_KEYS
         and k not in _RETIRED_SOURCE_SETTINGS
         and k not in {"actors_deduped_v1", "image_backups_backfilled_v1", "media_fts_built_v1"}
         and k != _PROVIDERS_CACHE_KEY
         and not k.startswith(_SCRAPER_CACHE_PREFIXES)
     }
-    provider = db_map.get("metatube_provider", s.metatube_provider)
-    priority = parse_priority_list(
-        db_map.get("metatube_provider_priority", s.metatube_provider_priority)
-    )
-    fallback_raw = db_map.get("metatube_fallback")
-    fallback = (
-        fallback_raw.lower() in _BOOL_TRUE if fallback_raw is not None else s.metatube_fallback
-    )
-    auto_translate_raw = db_map.get("auto_translate")
-    auto_translate = (
-        auto_translate_raw.lower() in _BOOL_TRUE
-        if auto_translate_raw is not None
-        else s.auto_translate
-    )
-    provider_raw = (
-        db_map.get("translate_provider") or s.translate_provider or "google"
-    ).strip().lower()
-    translate_provider = provider_raw if provider_raw in _TRANSLATE_PROVIDERS else "google"
-    google_proxy_raw = db_map.get("translate_google_proxy")
-    translate_google_proxy = (
-        google_proxy_raw.lower() in _BOOL_TRUE
-        if google_proxy_raw is not None
-        else bool(s.translate_google_proxy)
-    )
-    translate_google_proxy_url = (
-        db_map.get("translate_google_proxy_url", s.translate_google_proxy_url) or ""
-    )
-    deepl_key = db_map.get("translate_deepl_api_key", s.translate_deepl_api_key)
-    translate_deepl_api_url = (
-        db_map.get("translate_deepl_api_url", s.translate_deepl_api_url) or ""
-    )
-    deepl_free_raw = db_map.get("translate_deepl_free")
-    translate_deepl_free = (
-        deepl_free_raw.lower() in _BOOL_TRUE
-        if deepl_free_raw is not None
-        else bool(s.translate_deepl_free)
-    )
-    deepl_proxy_raw = db_map.get("translate_deepl_proxy")
-    translate_deepl_proxy = (
-        deepl_proxy_raw.lower() in _BOOL_TRUE
-        if deepl_proxy_raw is not None
-        else bool(s.translate_deepl_proxy)
-    )
-    translate_deepl_proxy_url = (
-        db_map.get("translate_deepl_proxy_url", s.translate_deepl_proxy_url) or ""
-    )
-    mode_raw = (db_map.get("image_proxy_mode") or s.image_proxy_mode or "site").strip().lower()
+    mode_raw = (s.image_proxy_mode or "site").strip().lower()
     image_proxy_mode = mode_raw if mode_raw in _IMAGE_PROXY_MODES else "site"
+    translate_provider = s.translate_provider.strip().lower()
     labels: dict[str, str] = {}
     source = s.scrape_source if s.scrape_source == "stash" else "metatube"
-    if source == "stash":
+    if not include_providers:
+        movie_providers, providers_error, from_cache = [], None, False
+    elif source == "stash":
         movie_providers, labels, providers_error, from_cache = await _stash_providers_with_status(db)
     else:
         movie_providers, providers_error, from_cache = await _providers_with_status(db)
     return SettingsOut(
+        scan_event_debounce_seconds=s.scan_event_debounce_seconds,
+        jwt_expire_hours=s.jwt_expire_hours,
+        stream_sign_ttl_seconds=s.stream_sign_ttl_seconds,
+        log_level=s.log_level.strip().upper(),
+        debug=s.debug,
         task_concurrency=s.task_concurrency,
         scrape_source=source,
         scrape_source_priority=[name for name in parse_priority_list(s.scrape_source_priority)
@@ -366,31 +315,30 @@ async def get_app_settings(
         stash_scraper=s.stash_scraper,
         stash_scraper_priority=parse_priority_list(s.stash_scraper_priority, max_name_len=_MAX_STASH_SCRAPER_ID_LEN),
         stash_fallback=s.stash_fallback,
-        metatube_base_url=db_map.get("metatube_base_url") or s.metatube_base_url,
-        metatube_token_set=bool(token),
-        metatube_provider=provider or "",
-        metatube_provider_priority=priority,
-        metatube_fallback=fallback,
+        metatube_base_url=s.metatube_base_url,
+        metatube_token_set=bool(s.metatube_token.strip()),
+        metatube_provider=s.metatube_provider,
+        metatube_provider_priority=parse_priority_list(s.metatube_provider_priority),
+        metatube_fallback=s.metatube_fallback,
         media_root=str(s.media_root_path),
         auto_scrape=s.auto_scrape,
-        auto_translate=auto_translate,
-        translate_provider=translate_provider,  # type: ignore[arg-type]
-        translate_google_proxy=translate_google_proxy,
-        translate_google_proxy_url=translate_google_proxy_url,
-        translate_deepl_api_key_set=bool(deepl_key),
-        translate_deepl_api_url=translate_deepl_api_url,
-        translate_deepl_free=translate_deepl_free,
-        translate_deepl_proxy=translate_deepl_proxy,
-        translate_deepl_proxy_url=translate_deepl_proxy_url,
+        auto_translate=s.auto_translate,
+        translate_provider=translate_provider if translate_provider in _TRANSLATE_PROVIDERS else "google",
+        translate_google_proxy=s.translate_google_proxy,
+        translate_google_proxy_url=s.translate_google_proxy_url,
+        translate_deepl_api_key_set=bool(s.translate_deepl_api_key.strip()),
+        translate_deepl_api_url=s.translate_deepl_api_url,
+        translate_deepl_free=s.translate_deepl_free,
+        translate_deepl_proxy=s.translate_deepl_proxy,
+        translate_deepl_proxy_url=s.translate_deepl_proxy_url,
         translate_ai_api_url=s.translate_ai_api_url,
         translate_ai_api_key_set=bool(s.translate_ai_api_key.strip()),
         translate_ai_model=s.translate_ai_model,
         image_proxy_mode=image_proxy_mode,  # type: ignore[arg-type]
-        image_external_proxy_url=db_map.get("image_external_proxy_url", s.image_external_proxy_url)
-        or "",
-        image_site_base_url=db_map.get("image_site_base_url", s.image_site_base_url) or "",
+        image_external_proxy_url=s.image_external_proxy_url,
+        image_site_base_url=s.image_site_base_url,
         scan_extensions=s.scan_extensions,
-        cors_origins=s.cors_origins,
+        cors_origins=",".join(s.cors_origin_list) or "*",
         auth_enabled=s.auth_enabled,
         movie_providers=movie_providers,
         movie_provider_labels=labels,
@@ -405,11 +353,14 @@ async def update_app_settings(
     body: SettingsUpdate,
     user: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
+    include_providers: bool = True,
 ) -> SettingsOut:
     data = body.model_dump(exclude_unset=True)
     extra = data.pop("extra", None)
     if extra and 'image_site_base_url' in extra:
         data.setdefault('image_site_base_url', extra.pop('image_site_base_url'))
+    if extra and any(key.lower() in _RESERVED_KEYS for key in extra):
+        raise HTTPException(422, "请通过专用配置字段修改设置")
     if data.get('image_site_base_url') is not None:
         try:
             data['image_site_base_url'] = normalize_site_image_base_url(data['image_site_base_url'])
@@ -466,7 +417,7 @@ async def update_app_settings(
     if 'task_concurrency' in data:
         from app.services.task_store import wakeup
         wakeup.set()
-    return await get_app_settings(user, db)
+    return await get_app_settings(user, db, include_providers=include_providers)
 
 
 @router.post("/test-scraper", response_model=ScraperTestOut)

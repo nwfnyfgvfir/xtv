@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class LibraryCreate(BaseModel):
@@ -69,6 +70,7 @@ class ActorOut(BaseModel):
 
 class ActorListItem(ActorOut):
     media_count: int = 0
+    first_release_date: str | None = None
 
 
 class ActorDetail(ActorListItem):
@@ -89,6 +91,7 @@ class MediaListItem(BaseModel):
     cover_local_url: str | None = None
     thumb_local_url: str | None = None
     backdrop_local_url: str | None = None
+    card_image_urls: list[str] = Field(default_factory=list)
     source_type: str
     provider: str | None = None
     release_date: str | None = None
@@ -264,6 +267,11 @@ class ProgressResetOut(BaseModel):
 
 
 class SettingsOut(BaseModel):
+    scan_event_debounce_seconds: int
+    jwt_expire_hours: int
+    stream_sign_ttl_seconds: int
+    log_level: str
+    debug: bool
     task_concurrency: int = 3
     scrape_source: Literal["metatube", "stash"] = "metatube"
     scrape_source_priority: list[Literal["metatube", "stash"]] = []
@@ -305,6 +313,12 @@ class SettingsOut(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    scan_event_debounce_seconds: int | None = Field(default=None, ge=0, le=60)
+    jwt_expire_hours: int | None = Field(default=None, ge=1, le=8760)
+    stream_sign_ttl_seconds: int | None = Field(default=None, ge=60, le=31536000)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None
+    debug: bool | None = None
+    cors_origins: str | None = Field(default=None, max_length=4096)
     task_concurrency: int | None = Field(default=None, ge=1, le=8)
     scrape_source: Literal["metatube", "stash"] | None = None
     scrape_source_priority: list[Literal["metatube", "stash"]] | None = Field(default=None, max_length=3)
@@ -336,6 +350,38 @@ class SettingsUpdate(BaseModel):
     image_site_base_url: str | None = None
     scan_extensions: str | None = None
     extra: dict[str, str] | None = None
+
+    @field_validator("cors_origins")
+    @classmethod
+    def validate_origins(cls, value: str | None) -> str | None:
+        if value is None or value.strip() == "*":
+            return None if value is None else "*"
+        origins = []
+        for entry in value.replace("\n", ",").split(","):
+            origin = entry.strip().rstrip("/")
+            if not origin:
+                continue
+            try:
+                url = urlsplit(origin)
+                port = url.port
+                if (
+                    url.scheme not in {"http", "https"} or not url.hostname
+                    or url.username is not None or url.password is not None
+                    or url.path or url.query or url.fragment or url.netloc.endswith(":")
+                    or any(c.isspace() or c in "*\\?#%" for c in origin)
+                ):
+                    raise ValueError
+                host = url.hostname.encode("idna").decode("ascii")
+            except ValueError as exc:
+                raise ValueError("跨域来源需要完整的 HTTP 或 HTTPS 源地址，不含路径、凭证或参数") from exc
+            if ":" in host:
+                host = f"[{host}]"
+            if port is not None and port != (443 if url.scheme == "https" else 80):
+                host += f":{port}"
+            origins.append(f"{url.scheme}://{host}")
+        if not origins:
+            raise ValueError("请填写允许访问的来源，或单独填写 *")
+        return ",".join(dict.fromkeys(origins))
 
 
 class ScraperTestIn(BaseModel):

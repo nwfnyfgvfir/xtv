@@ -52,6 +52,7 @@ const emit = defineEmits<{
         v-if="facets.tags.length || tag"
         class="facet-select"
         :model-value="tag || undefined"
+        :persistent="false"
         clearable
         filterable
         placeholder="按标签筛选"
@@ -64,6 +65,7 @@ const emit = defineEmits<{
         v-if="facets.studios.length || studio"
         class="facet-select"
         :model-value="studio || undefined"
+        :persistent="false"
         clearable
         filterable
         placeholder="按片商筛选"
@@ -95,24 +97,20 @@ const emit = defineEmits<{
 .filter-chips {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
+  gap: 4px;
 }
 .chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 5px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -122,9 +120,8 @@ const emit = defineEmits<{
     border-color var(--dur-1) var(--ease-out);
 }
 .chip[aria-pressed='true'] {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
+  color: var(--text);
+  background: var(--panel-hover);
   font-weight: 600;
 }
 .chip:hover:not([aria-pressed='true']) {
@@ -135,15 +132,30 @@ const emit = defineEmits<{
   width: clamp(110px, 10vw, 140px);
 }
 .sort-select {
-  width: clamp(135px, 12vw, 164px);
+  width: 160px;
+}
+.facet-controls :deep(.el-select__wrapper) {
+  min-height: 44px;
+  border-radius: var(--radius-full);
 }
 .facet-controls :deep(.el-select__placeholder) {
   font-size: 12px;
+}
+@media (max-width: 1180px) {
+  .chip {
+    padding-inline: 7px;
+  }
+  .facet-select {
+    width: 110px;
+  }
 }
 .stacked,
 .stacked .facet-controls {
   display: grid;
   gap: 10px;
+}
+.stacked {
+  grid-template-columns: minmax(0, 1fr);
 }
 .stacked .filter-chips {
   display: grid;
@@ -153,7 +165,13 @@ const emit = defineEmits<{
 }
 .stacked .chip {
   min-height: 44px;
+  font-size: 12px;
   padding: 0 2px;
+}
+@media (max-width: 340px) {
+  .stacked .filter-chips {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .stacked .chip .app-icon {
   display: none;
@@ -167,8 +185,5 @@ const emit = defineEmits<{
 }
 .stacked .sort-select {
   grid-column: 1 / -1;
-}
-.stacked .facet-controls :deep(.el-select__wrapper) {
-  min-height: 44px;
 }
 </style>

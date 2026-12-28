@@ -4,7 +4,10 @@ defineOptions({ name: 'FavoritesView' })
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppPagination from '@/components/AppPagination.vue'
-import ActorCard from '@/components/ActorCard.vue'
+import ListStatus from '@/components/ListStatus.vue'
+import CatalogSort from '@/components/CatalogSort.vue'
+import CatalogTabs from '@/components/CatalogTabs.vue'
+import ActorGrid from '@/components/ActorGrid.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import { favoriteChange, listFavoriteActors, listFavorites } from '@/api/media'
@@ -85,6 +88,70 @@ function onTabChange(next: FavTab) {
   loadSelection()
 }
 
+// The switch follows a dragged thumb. Swiping a card moves the page in the opposite direction.
+const drag = ref<number>()
+let gesture: { id: number; x: number; y: number; trackWidth: number; button?: FavTab } | undefined
+let suppressClick = false
+
+function startSwipe(event: PointerEvent) {
+  suppressClick = false
+  if (!event.isPrimary || event.button !== 0) return
+  const target = event.target as HTMLElement
+  const track = target.closest('.catalog-tabs')
+  if (!track && (event.pointerType === 'mouse' || target.closest('button, .catalog-sort, .el-pagination'))) return
+  const category = target.closest('button')?.value
+  gesture = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    trackWidth: track?.clientWidth ?? 0,
+    button: category === 'actors' || category === 'media' ? category : undefined,
+  }
+}
+
+function moveSwipe(event: PointerEvent) {
+  if (gesture?.id !== event.pointerId) return
+  const dx = event.clientX - gesture.x
+  const dy = event.clientY - gesture.y
+  if (drag.value == null) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 9) return
+    if (Math.abs(dx) < Math.abs(dy) * 1.4) return cancelSwipe()
+    const pageElement = event.currentTarget as HTMLElement
+    pageElement.setPointerCapture(event.pointerId)
+  }
+  const distance = gesture.trackWidth ? dx / (gesture.trackWidth / 2) : -dx / 120
+  drag.value = Math.max(0, Math.min(1, Number(tab.value === 'actors') + distance))
+}
+
+function cancelSwipe() {
+  gesture = undefined
+  drag.value = undefined
+}
+
+function endSwipe(event: PointerEvent) {
+  if (gesture?.id !== event.pointerId) return
+  if (drag.value == null && gesture.button && event.pointerType === 'touch') {
+    // Browsers can suppress the click of a quick tap immediately after a swipe.
+    onTabChange(gesture.button)
+  } else if (drag.value != null) {
+    suppressClick = true
+    const dx = event.clientX - gesture.x
+    if (gesture.trackWidth && Math.abs(dx) >= 20) {
+      onTabChange(tab.value === 'media' ? 'actors' : 'media')
+    } else if (!gesture.trackWidth && Math.abs(dx) >= 44) {
+      onTabChange(dx < 0 ? 'actors' : 'media')
+    }
+  }
+  cancelSwipe()
+}
+
+function preventSwipeClick(event: MouseEvent) {
+  if (!suppressClick || event.detail === 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  suppressClick = false
+}
+
 function onSortChange(v: MediaSort) {
   sort.value = v
   saveMediaSort(v)
@@ -137,6 +204,7 @@ function activate() {
 }
 
 function deactivate() {
+  cancelSwipe()
   viewActive = false
   if (request) {
     needsReload = true
@@ -161,159 +229,79 @@ watch(
 </script>
 
 <template>
-  <div class="page">
-    <header class="page-header favorites-header">
-      <div>
-        <h1 class="page-title">收藏</h1>
-        <p class="page-description">
-          {{ tab === 'actors' ? '已收藏的演员' : '已收藏的作品'
-          }}<template v-if="!loading && total > 0"> · 共 <span class="num">{{ total }}</span> 项</template>
-        </p>
-      </div>
+  <div
+    class="page favorites-page"
+    @pointerdown="startSwipe"
+    @pointermove="moveSwipe"
+    @pointerup="endSwipe"
+    @pointercancel="cancelSwipe"
+    @click.capture="preventSwipeClick"
+  >
+    <header class="favorites-header">
+      <h1 class="page-title">收藏</h1>
+      <span v-if="!loading" class="total" aria-live="polite">{{ total }} {{ tab === 'media' ? '部' : '位' }}</span>
       <div class="favorites-controls">
-        <div class="tabs" role="tablist" aria-label="收藏分类">
-          <button
-            type="button"
-            role="tab"
-            class="tab"
-            :class="{ active: tab === 'media' }"
-            :aria-selected="tab === 'media'"
-            @click="onTabChange('media')"
-          >
-            作品
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="tab"
-            :class="{ active: tab === 'actors' }"
-            :aria-selected="tab === 'actors'"
-            @click="onTabChange('actors')"
-          >
-            演员
-          </button>
-        </div>
-        <el-select
+        <CatalogTabs :active="tab" :drag="drag" label="收藏分类" media-label="作品" @change="onTabChange" />
+        <CatalogSort
           v-if="tab === 'media'"
-          class="sort-select"
+          label="收藏排序"
           :model-value="sort"
-          aria-label="收藏排序"
+          :options="MEDIA_SORT_OPTIONS"
           @change="onSortChange"
-        >
-          <el-option
-            v-for="opt in MEDIA_SORT_OPTIONS"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-          />
-        </el-select>
+        />
       </div>
     </header>
 
-    <template v-if="tab === 'media'">
-      <SkeletonGrid v-if="loading && !mediaItems.length" />
-      <MediaGrid
-        v-else
-        :items="mediaItems"
-        empty-title="暂无收藏"
-        empty-hint="在片库卡片或详情页点心形即可收藏"
-      />
-    </template>
-    <template v-else>
-      <SkeletonGrid v-if="loading && !actorItems.length" variant="actor" :count="12" />
-      <div v-else-if="actorItems.length" class="actor-grid">
-        <ActorCard
-          v-for="a in actorItems"
-          :key="a.id"
-          :actor="a"
+    <div :key="tab" class="favorites-results" :class="tab" :aria-busy="loading">
+      <template v-if="tab === 'media'">
+        <SkeletonGrid v-if="loading && !mediaItems.length" />
+        <MediaGrid
+          v-else
+          :items="mediaItems"
+          empty-title="暂无收藏"
+          empty-hint="在片库卡片或详情页点心形即可收藏"
         />
-      </div>
-      <el-empty v-else description="暂无收藏演员">
-        <template #description>
-          <p>暂无收藏演员</p>
-          <p class="muted empty-hint">在演员列表或详情页点心形即可收藏</p>
-        </template>
-      </el-empty>
-    </template>
+      </template>
+      <template v-else>
+        <SkeletonGrid v-if="loading && !actorItems.length" variant="actor" :count="12" />
+        <ActorGrid v-else-if="actorItems.length" :items="actorItems" />
+        <ListStatus v-else icon="heart" title="暂无收藏演员" hint="点击演员头像旁的心形即可收藏。" />
+      </template>
 
-    <AppPagination :total="total" :page="page" :page-size="PAGE_SIZE" @update:page="onPageChange" />
+      <AppPagination :total="total" :page="page" :page-size="PAGE_SIZE" @update:page="onPageChange" />
+    </div>
   </div>
 </template>
 
 <style scoped>
-.favorites-header {
-  flex-wrap: wrap;
-  margin-bottom: var(--space-6);
+.favorites-page {
+  min-height: calc(100svh - var(--topbar-height) - 86px);
+  touch-action: pan-y pinch-zoom;
+  overflow-x: clip;
 }
-.favorites-controls {
+.favorites-header {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 14px 12px;
+  margin-bottom: 24px;
 }
-.tabs {
-  display: inline-flex;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border-radius: var(--radius-full);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+.total { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums }
+.favorites-controls {
+  display: flex;
+  margin-left: auto;
+  align-items: center;
+  gap: 24px;
 }
-.tab {
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-full);
-  cursor: pointer;
-  min-height: 36px;
-  transition:
-    color var(--dur-2) var(--ease-out),
-    background-color var(--dur-2) var(--ease-out);
-}
-.tab:hover:not(.active) {
-  color: var(--text);
-}
-.tab.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  font-weight: 600;
-}
-.sort-select {
-  width: 168px;
-}
-.actor-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: var(--space-6) var(--space-4);
-}
-.empty-hint {
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-sm);
+.favorites-results { animation: switch-content .28s var(--ease-out) }
+.favorites-results.media { --slide: -16px }
+.favorites-results.actors { --slide: 16px }
+@keyframes switch-content {
+  from { opacity: .4; transform: translateX(var(--slide)) }
 }
 @media (max-width: 640px) {
-  .favorites-controls {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .tab {
-    min-height: 44px;
-  }
-  .sort-select {
-    flex: 1 1 150px;
-    width: auto;
-  }
-  .actor-grid {
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-4) var(--space-2);
-  }
-}
-@media (max-width: 380px) {
-  .actor-grid {
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-3) 6px;
-  }
+  .favorites-page { padding-top: 18px }
+  .favorites-header { margin-bottom: 18px }
+  .favorites-controls { gap: 6px; width: 100%; justify-content: space-between }
 }
 </style>

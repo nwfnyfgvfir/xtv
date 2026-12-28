@@ -12,12 +12,6 @@ const router = createRouter({
       meta: { keepAlive: true },
     },
     {
-      path: '/search',
-      name: 'search',
-      component: () => import('@/views/SearchView.vue'),
-      meta: { keepAlive: true },
-    },
-    {
       path: '/media/:id',
       name: 'detail',
       component: () => import('@/views/DetailView.vue'),
@@ -64,7 +58,7 @@ const router = createRouter({
     if (returningFromDetail && hasPendingListAnchor()) return false
     if (saved) return saved
     if (to.hash) return { el: to.hash }
-    if (to.path !== from.path) return { top: 0 }
+    if (to.path !== from.path || to.query.q !== from.query.q) return { top: 0 }
     return undefined
   },
 })

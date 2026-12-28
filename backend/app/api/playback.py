@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-from email.utils import formatdate
 import mimetypes
 import re
+import stat
 from datetime import datetime, timezone
+from email.utils import formatdate
+from os import stat_result
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import delete, literal, select, update
+from sqlalchemy import bindparam, delete, literal, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 from starlette.types import Send
@@ -19,7 +21,7 @@ from starlette.types import Send
 from app.config import get_settings
 from app.db import get_db
 from app.deps import optional_auth, require_auth
-from app.models import MediaItem, PlaybackProgress, PlaybackSession
+from app.models import Library, MediaItem, PlaybackProgress, PlaybackSession
 from app.schemas import (
     ContinueWatchingVisibilityIn,
     PlayInfo,
@@ -34,31 +36,44 @@ from app.services.auth import (
     verify_image_signature,
     verify_stream_signature,
 )
-from app.services.scanner import resolve_library_path
+from app.services.card_images import card_bytes
+from app.services.scanner import resolve_library_root
 from app.services.subtitles import build_subtitle_tracks, mime_for_subtitle, resolve_sidecar_file
 
 router = APIRouter()
 _RESET_SEQUENCE = -1
+_VIDEO_CHUNK_SIZE = 1024 * 1024
+_PLAY_INFO = select(MediaItem.filename, MediaItem.path, MediaItem.strm_target).where(
+    MediaItem.id == bindparam("media_id")
+)
+_STREAM_FILE = (
+    select(MediaItem.filename, MediaItem.path, Library.path.label("library_path"))
+    .outerjoin(Library, MediaItem.library_id == Library.id)
+    .where(MediaItem.id == bindparam("media_id"))
+)
 
 
-def _local_subtitles(item: MediaItem) -> list[SubtitleTrack]:
+def _local_subtitles(media_id: int, path: Path) -> list[SubtitleTrack]:
     """Discover sidecar tracks when the media file is present; never fail play_info."""
     try:
-        path = Path(item.path)
         if not path.is_file():
             return []
-        return [SubtitleTrack.model_validate(t) for t in build_subtitle_tracks(item.id, path)]
+        return [SubtitleTrack.model_validate(t) for t in build_subtitle_tracks(media_id, path)]
     except Exception:  # noqa: BLE001
         return []
 
 
-def _ensure_path_in_library(item: MediaItem, db: Session) -> Path:
-    from app.models import Library
-
-    lib = db.get(Library, item.library_id)
-    if not lib:
+def _stream_file(db: Session, media_id: int, *, subtitle: bool = False) -> tuple[Path, stat_result]:
+    # Return the connection before filesystem I/O or a slow client can hold it for the entire video.
+    with db.begin():
+        item = db.execute(_STREAM_FILE, {"media_id": media_id}).one_or_none()
+    if item is None:
+        raise HTTPException(404, "media not found")
+    if (item.filename or "").lower().endswith(".strm"):
+        raise HTTPException(400, "subtitles not available for strm" if subtitle else "use /play for strm files")
+    if item.library_path is None:
         raise HTTPException(404, "library missing")
-    root = resolve_library_path(lib)
+    root = resolve_library_root(item.library_path)
     path = Path(item.path).resolve()
     try:
         path.relative_to(root)
@@ -69,9 +84,13 @@ def _ensure_path_in_library(item: MediaItem, db: Session) -> Path:
             path.relative_to(media_root)
         except ValueError:
             raise HTTPException(403, "path outside library root") from exc
-    if not path.is_file():
+    try:
+        st = path.stat()
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise HTTPException(404, f"file missing: {path}") from exc
+    if not stat.S_ISREG(st.st_mode):
         raise HTTPException(404, f"file missing: {path}")
-    return path
+    return path, st
 
 
 def _require_stream_access(
@@ -93,13 +112,18 @@ def _require_stream_access(
 
 async def _read_range(path: Path, start: int, length: int):
     async with await anyio.open_file(path, "rb") as file:
-        await file.seek(start)
+        if start:
+            await file.seek(start)
         while length:
-            chunk = await file.read(min(1024 * 1024, length))
+            chunk = await file.read(min(_VIDEO_CHUNK_SIZE, length))
             if not chunk:
                 break
             length -= len(chunk)
             yield chunk
+
+
+class _VideoFileResponse(FileResponse):
+    chunk_size = _VIDEO_CHUNK_SIZE
 
 
 class _RangeResponse(StreamingResponse):
@@ -122,32 +146,26 @@ def play_info(
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> PlayInfo:
-    item = db.get(MediaItem, media_id)
-    if not item:
+    with db.begin():
+        item = db.execute(_PLAY_INFO, {"media_id": media_id}).one_or_none()
+    if item is None:
         raise HTTPException(404, "media not found")
 
     is_strm = (item.filename or "").lower().endswith(".strm") or bool(item.strm_target)
-    if not is_strm and item.source_type == "local":
+    if not is_strm:
         return PlayInfo(
-            play_url=append_stream_signature(f"/api/stream/{item.id}", item.id),
+            play_url=append_stream_signature(f"/api/stream/{media_id}", media_id),
             kind="local",
-            subtitles=_local_subtitles(item),
+            subtitles=_local_subtitles(media_id, Path(item.path)),
         )
 
     target = (item.strm_target or "").strip()
-    if not target and is_strm:
+    if not target:
         from app.services.strm import read_strm_target
 
         target = read_strm_target(Path(item.path)) or ""
 
     if not target:
-        # fallback to local stream if file is a real video
-        if not is_strm:
-            return PlayInfo(
-                play_url=append_stream_signature(f"/api/stream/{item.id}", item.id),
-                kind="local",
-                subtitles=_local_subtitles(item),
-            )
         raise HTTPException(404, "empty strm target")
 
     if target.lower().startswith("http://") or target.lower().startswith("https://"):
@@ -157,7 +175,7 @@ def play_info(
 
 
 @router.api_route("/stream/{media_id}", methods=["GET", "HEAD"])
-async def stream_media(
+def stream_media(
     media_id: int,
     request: Request,
     user: Annotated[dict | None, Depends(optional_auth)],
@@ -166,14 +184,7 @@ async def stream_media(
     db: Session = Depends(get_db),
 ):
     _require_stream_access(media_id, exp=exp, sig=sig, user=user)
-    item = db.get(MediaItem, media_id)
-    if not item:
-        raise HTTPException(404, "media not found")
-    if (item.filename or "").lower().endswith(".strm"):
-        raise HTTPException(400, "use /play for strm files")
-
-    path = _ensure_path_in_library(item, db)
-    st = path.stat()
+    path, st = _stream_file(db, media_id)
     file_size = st.st_size
     content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     etag = f'W/"{st.st_mtime_ns:x}-{file_size:x}"'
@@ -192,7 +203,7 @@ async def stream_media(
         headers = {**base_headers, "Content-Length": str(file_size)}
         if request.method == "HEAD":
             return Response(status_code=200, media_type=content_type, headers=headers)
-        return FileResponse(path, media_type=content_type, filename=path.name, headers=base_headers, stat_result=st)
+        return _VideoFileResponse(path, media_type=content_type, filename=path.name, headers=base_headers, stat_result=st)
 
     m = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
     if not m or (not m.group(1) and not m.group(2)):
@@ -242,13 +253,7 @@ def stream_subtitle(
 ):
     """Serve a same-directory sidecar subtitle (signed URL when auth is enabled)."""
     _require_stream_access(media_id, exp=exp, sig=sig, user=user, sub_file=file)
-    item = db.get(MediaItem, media_id)
-    if not item:
-        raise HTTPException(404, "media not found")
-    if (item.filename or "").lower().endswith(".strm"):
-        raise HTTPException(400, "subtitles not available for strm")
-
-    media_path = _ensure_path_in_library(item, db)
+    media_path, _ = _stream_file(db, media_id, subtitle=True)
     try:
         sub_path = resolve_sidecar_file(media_path, file)
     except ValueError as exc:
@@ -306,25 +311,47 @@ def _set_continue_watching_visibility(db: Session, media_id: int, *, hidden: boo
 
 
 @router.post("/media/{media_id}/progress/session", response_model=PlaybackSessionOut)
-def start_progress_session(
+async def start_progress_session(
     media_id: int,
+    request: Request,
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> PlaybackSessionOut:
-    session_id = _replace_playback_session(db, media_id)
-    _set_continue_watching_visibility(db, media_id, hidden=False)
-    progress = _read_progress(db, media_id)
-    db.commit()
+    return await anyio.to_thread.run_sync(
+        _start_progress_session, db, media_id, limiter=request.app.state.progress_writes
+    )
+
+
+def _start_progress_session(db: Session, media_id: int) -> PlaybackSessionOut:
+    with db.begin():
+        session_id = _replace_playback_session(db, media_id)
+        progress = _read_progress(db, media_id)
+        if progress.hidden_from_continue_watching:
+            _set_continue_watching_visibility(db, media_id, hidden=False)
+            progress.hidden_from_continue_watching = False
     return PlaybackSessionOut(**progress.model_dump(), session_id=session_id)
 
 
 @router.put("/media/{media_id}/progress", response_model=ProgressOut)
-def put_progress(
+async def put_progress(
     media_id: int,
     body: ProgressIn,
+    request: Request,
     _: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> ProgressOut:
+    return await anyio.to_thread.run_sync(
+        _put_progress, db, media_id, body, limiter=request.app.state.progress_writes
+    )
+
+
+def _put_progress(db: Session, media_id: int, body: ProgressIn) -> ProgressOut:
+    # Commit or roll back before the next queued writer starts, including missing-media errors.
+    with db.begin():
+        return _update_progress(db, media_id, body)
+
+
+def _update_progress(db: Session, media_id: int, body: ProgressIn) -> ProgressOut:
     if body.session_id is not None and body.sequence is not None:
         accepted = db.execute(
             update(PlaybackSession).where(
@@ -336,9 +363,7 @@ def put_progress(
         ).rowcount
         if not accepted:
             _require_progress_media(db, media_id)
-            progress = _read_progress(db, media_id)
-            db.commit()
-            return progress
+            return _read_progress(db, media_id)
     if body.completed:
         # Retain the last sequence so a delayed save cannot undo completion.
         db.execute(delete(PlaybackProgress).where(PlaybackProgress.media_id == media_id))
@@ -354,9 +379,7 @@ def put_progress(
         ).on_conflict_do_update(index_elements=[PlaybackProgress.media_id], set_=values)
         if not db.execute(statement).rowcount:
             raise HTTPException(404, "media not found")
-    progress = _read_progress(db, media_id)
-    db.commit()
-    return progress
+    return _read_progress(db, media_id)
 
 
 @router.delete("/media/{media_id}/progress", status_code=204)
@@ -445,14 +468,51 @@ def cleanup_image_backups(
     return {**result, "status": backup_status(db)}
 
 
-@router.get("/images/scraped/{name}")
-def scraped_image(name: str):
+def _scraped_source(name: str) -> Path:
     from app.services.images import scraped_image_path
 
     path = scraped_image_path(name)
     if path is None or not path.is_file():
         raise HTTPException(404, "scraped image not found")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    return path
+
+
+@router.get("/images/scraped/{name}")
+async def scraped_image(name: str, variant: Literal["card"] | None = None):
+    path = await anyio.to_thread.run_sync(_scraped_source, name)
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+    if variant == "card" and (small := await card_bytes(path)):
+        return Response(content=small, media_type="image/webp", headers=headers)
+    return FileResponse(path, headers=headers)
+
+
+def _lookup_image(db: Session, url: str, user: dict | None, sig: str | None) -> tuple[str, bytes] | None:
+    from app.services.image_backups import is_known_backup_url, read_saved_image
+    from app.services.images import cache_get, cache_remove, cache_set, image_content_type
+
+    # Release the connection before waiting for a remote fetch or an encoder.
+    with db.begin():
+        if get_settings().auth_enabled:
+            authed_user = bool(user) and not user.get("auth_disabled")
+            if not (authed_user or verify_image_signature(url, sig) or is_known_backup_url(db, url)):
+                raise HTTPException(403, "image proxy signature required")
+        cached = cache_get(url)
+        if cached:
+            _, body = cached
+            if content_type := image_content_type(body):
+                return content_type, body
+            cache_remove(url)
+        saved = read_saved_image(db, url)
+        if saved:
+            cache_set(url, *saved)
+        return saved
+
+
+def _save_image(db: Session, url: str, body: bytes) -> None:
+    from app.services.image_backups import save_queued_image
+
+    with db.begin():
+        save_queued_image(db, url, body)
 
 
 @router.get("/images/proxy")
@@ -460,59 +520,37 @@ async def proxy_image(
     user: Annotated[dict | None, Depends(optional_auth)],
     url: str = Query(..., min_length=8),
     sig: str | None = Query(None),
+    variant: Literal["card"] | None = None,
     db: Session = Depends(get_db),
 ):
     """Site image proxy sharing permanent library backups (signed when auth is enabled)."""
     import httpx
 
-    from app.services.image_backups import is_known_backup_url, read_saved_image, save_queued_image
-    from app.services.images import (
-        cache_get,
-        cache_remove,
-        cache_set,
-        fetch_image,
-        image_content_type,
-        original_image_url,
-        validate_proxy_url,
-    )
+    from app.services.images import cache_set, fetch_image, original_image_url, validate_proxy_url
 
     try:
         url = validate_proxy_url(original_image_url(url) or "")
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
-    if get_settings().auth_enabled:
-        authed_user = bool(user) and not user.get("auth_disabled")
-        if not (authed_user or verify_image_signature(url, sig) or is_known_backup_url(db, url)):
-            raise HTTPException(403, "image proxy signature required")
-
     headers = {"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"}
-
-    cached = cache_get(url)
-    if cached:
-        _, body = cached
-        ctype = image_content_type(body)
-        if ctype:
-            return Response(content=body, media_type=ctype, headers=headers)
-        cache_remove(url)
-
-    saved = read_saved_image(db, url)
+    saved = await anyio.to_thread.run_sync(_lookup_image, db, url, user, sig)
     if saved:
         content_type, body = saved
+    else:
+        try:
+            content_type, body = await fetch_image(url)
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(
+                exc.response.status_code if exc.response.status_code >= 400 else 502,
+                "upstream image error",
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "upstream image fetch failed") from exc
+        except ValueError as exc:
+            raise HTTPException(502, str(exc)) from exc
         cache_set(url, content_type, body)
-        return Response(content=body, media_type=content_type, headers=headers)
-
-    try:
-        content_type, body = await fetch_image(url)
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(
-            exc.response.status_code if exc.response.status_code >= 400 else 502,
-            "upstream image error",
-        ) from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, "upstream image fetch failed") from exc
-    except ValueError as exc:
-        raise HTTPException(502, str(exc)) from exc
-    cache_set(url, content_type, body)
-    save_queued_image(db, url, body)
+        await anyio.to_thread.run_sync(_save_image, db, url, body)
+    if variant == "card" and (small := await card_bytes(body)):
+        return Response(content=small, media_type="image/webp", headers=headers)
     return Response(content=body, media_type=content_type, headers=headers)

@@ -1,25 +1,22 @@
 <script setup lang="ts">
 import type { MediaListItem } from '@/api/types'
-import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed } from 'vue'
+import CardFavorite from './CardFavorite.vue'
+import CardImage from './CardImage.vue'
 import CoverPlaceholder from './CoverPlaceholder.vue'
 import AppIcon from './AppIcon.vue'
 import { favoriteMedia, unfavoriteMedia } from '@/api/media'
-import { getErrorMessage } from '@/utils/errors'
 import { rememberListAnchor } from '@/utils/listScrollAnchor'
 import { useCoverImage } from '@/composables/useCoverImage'
-import { mediaImageCandidates } from '@/utils/imageCandidates'
+import { cardImageCandidates } from '@/utils/imageCandidates'
 
 const props = defineProps<{ item: MediaListItem }>()
 const emit = defineEmits<{ refreshed: [MediaListItem] }>()
-const favLoading = ref(false)
-const favorited = ref(Boolean(props.item.favorited))
-
 const identifier = computed(() => props.item.number?.trim() || props.item.filename)
 const title = computed(() => props.item.title?.trim() || identifier.value)
 const showIdentifier = computed(() => identifier.value !== title.value)
 // Prefer the complete landscape cover, retaining other artwork as recovery candidates.
-const { src: cover, showImage, failed: coverFailed, onError: onImgError } = useCoverImage(() => mediaImageCandidates(props.item))
+const { src: cover, showImage, failed: coverFailed, onError: onImgError } = useCoverImage(() => cardImageCandidates(props.item))
 const isChineseSub = computed(() => props.item.subtitle_flag === 'C')
 const score = computed(() =>
   typeof props.item.score === 'number' ? props.item.score.toFixed(1) : '',
@@ -31,37 +28,13 @@ const metaText = computed(() => {
   return parts.join(' · ')
 })
 
-watch(
-  () => props.item.favorited,
-  (v) => {
-    favorited.value = Boolean(v)
-  },
-)
-
 function onOpen() {
   rememberListAnchor('media', props.item.id)
-}
-
-async function toggleFav(e: Event) {
-  e.stopPropagation()
-  if (favLoading.value) return
-  favLoading.value = true
-  try {
-    const res = favorited.value
-      ? await unfavoriteMedia(props.item.id)
-      : await favoriteMedia(props.item.id)
-    favorited.value = Boolean(res.favorited)
-    emit('refreshed', res)
-  } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '收藏操作失败'))
-  } finally {
-    favLoading.value = false
-  }
 }
 </script>
 
 <template>
-  <article class="card" :data-media-id="item.id">
+  <article class="card collection-card" :data-media-id="item.id">
     <router-link
       :to="`/media/${item.id}`"
       class="card-link"
@@ -69,14 +42,12 @@ async function toggleFav(e: Event) {
       @click="onOpen"
     >
       <div class="poster" :title="coverFailed ? '图片加载失败，进入详情可重试' : undefined">
-        <img
+        <CardImage
           v-if="showImage"
           :src="cover"
           :alt="title"
           width="300"
           height="200"
-          loading="lazy"
-          decoding="async"
           @error="onImgError"
         />
         <CoverPlaceholder
@@ -99,21 +70,11 @@ async function toggleFav(e: Event) {
         </p>
       </div>
     </router-link>
-    <button
-      class="fav"
-      type="button"
-      :class="{ on: favorited }"
-      :aria-disabled="favLoading"
-      :aria-label="favorited ? '取消收藏' : '收藏'"
-      :aria-pressed="favorited"
-      :aria-busy="favLoading"
-      @click="toggleFav"
-    >
-      <span class="fav-badge" aria-hidden="true">
-        <span v-if="favLoading" class="fav-spin" />
-        <AppIcon v-else name="heart" :size="14" />
-      </span>
-    </button>
+    <CardFavorite
+      :active="item.favorited"
+      :save="next => (next ? favoriteMedia : unfavoriteMedia)(item.id)"
+      @refreshed="emit('refreshed', $event)"
+    />
   </article>
 </template>
 <style scoped>
@@ -149,7 +110,7 @@ async function toggleFav(e: Event) {
 }
 .card-link:hover .poster,
 .card-link:focus-visible .poster {
-  transform: translateY(-3px);
+  transform: scale(1.018);
   box-shadow: var(--poster-hover-shadow);
 }
 .poster > img {
@@ -222,7 +183,7 @@ async function toggleFav(e: Event) {
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   padding: 8px 14px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   font-size: 12px;
   font-weight: 500;
   box-shadow: var(--shadow-md);
@@ -234,82 +195,6 @@ async function toggleFav(e: Event) {
 .card-link:focus-visible .hover-action {
   opacity: 1;
   transform: translate(-50%, -50%);
-}
-.fav {
-  position: absolute;
-  right: 0;
-  top: 0;
-  z-index: 5;
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  opacity: 0;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: opacity var(--dur-2) var(--ease-out);
-}
-.fav-badge {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--poster-fav-bg);
-  color: var(--poster-fav-fg);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  pointer-events: none;
-  transition:
-    color var(--dur-2) var(--ease-out),
-    background-color var(--dur-2) var(--ease-out),
-    transform var(--dur-2) var(--ease-out);
-}
-.card:hover .fav,
-.card:focus-within .fav,
-.fav.on,
-.fav[aria-disabled='true'] {
-  opacity: 1;
-}
-.fav:hover .fav-badge {
-  background: var(--poster-fav-active-bg);
-  color: var(--poster-fav-active-fg);
-  transform: scale(1.08);
-}
-.fav.on .fav-badge {
-  color: var(--poster-fav-active-fg);
-  background: var(--poster-fav-active-bg);
-}
-.fav.on :deep(svg) {
-  fill: currentColor;
-}
-.fav:focus-visible {
-  outline: none;
-}
-.fav:focus-visible .fav-badge {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.fav[aria-disabled='true'] {
-  cursor: wait;
-}
-.fav-spin {
-  width: 14px;
-  height: 14px;
-  border: 2px solid color-mix(in oklab, var(--poster-fav-active-fg) 35%, transparent);
-  border-top-color: var(--poster-fav-active-fg);
-  border-radius: 50%;
-  animation: fav-spin 0.7s linear infinite;
-}
-@keyframes fav-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 .meta {
   padding: 10px 2px 0;
@@ -323,7 +208,7 @@ async function toggleFav(e: Event) {
 }
 .title {
   color: var(--text);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.45;
   display: -webkit-box;
@@ -343,13 +228,32 @@ async function toggleFav(e: Event) {
   align-items: baseline;
   gap: 5px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   margin: 5px 0 0;
   white-space: nowrap;
 }
-@media (hover: none), (any-pointer: coarse) {
-  .fav {
-    opacity: 1;
+/* Align metadata within each library row without reserving an empty title line. */
+.library-page .card {
+  align-self: stretch;
+}
+.library-page .card-link,
+.library-page .meta {
+  display: flex;
+  flex-direction: column;
+}
+.library-page .card-link {
+  height: 100%;
+}
+.library-page .meta {
+  flex: 1;
+  gap: 4px;
+}
+.library-page .sub {
+  margin-top: auto;
+}
+@media (min-width: 641px) {
+  .library-page .sub {
+    font-size: 12px;
   }
 }
 @media (hover: none) {

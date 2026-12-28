@@ -280,6 +280,7 @@ def backup_status(db: Session) -> dict[str, int]:
 def cleanup_orphan_backups(db: Session) -> dict[str, int]:
     """Delete unreferenced ImageBackup rows and unreferenced /data/scraped-images files."""
     from app.config import get_settings
+    from app.services.card_images import card_path
 
     ref_hashes, direct_files = _collect_references(db)
     all_rows = db.query(ImageBackup.url_hash, ImageBackup.status).all()
@@ -306,6 +307,7 @@ def cleanup_orphan_backups(db: Session) -> dict[str, int]:
             target.unlink()
             deleted_files += 1
             freed_bytes += size
+            card_path(target).unlink(missing_ok=True)
         except FileNotFoundError:
             pass
         except OSError:

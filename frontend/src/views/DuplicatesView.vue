@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import AppIcon from '@/components/AppIcon.vue'
+import ListStatus from '@/components/ListStatus.vue'
 import AppPagination from '@/components/AppPagination.vue'
 import CoverPlaceholder from '@/components/CoverPlaceholder.vue'
 import FallbackImage from '@/components/FallbackImage.vue'
@@ -9,7 +11,7 @@ import { batchDeleteMedia, listDuplicates } from '@/api/media'
 import type { DuplicateGroup, DuplicateMediaItem } from '@/api/types'
 import { getErrorMessage } from '@/utils/errors'
 import { formatFileSize } from '@/utils/format'
-import { mediaImageCandidates } from '@/utils/imageCandidates'
+import { cardImageCandidates } from '@/utils/imageCandidates'
 
 const router = useRouter()
 const groups = ref<DuplicateGroup[]>([])
@@ -186,31 +188,31 @@ onMounted(() => {
       <div>
         <h1 class="page-title">重复影片</h1>
         <p class="page-description">
-          按文件标识聚合（忽略大小写），共 <strong class="num">{{ total }}</strong> 组
+          按番号分组，忽略大小写。共 <strong class="num">{{ total }}</strong> 组
         </p>
       </div>
-      <div class="head-actions">
+      <div class="head-actions catalog-tools">
         <el-input
           v-model="q"
           clearable
-          placeholder="筛选番号"
+          aria-label="筛选番号" placeholder="筛选番号"
           class="search"
           @keyup.enter="onSearch"
           @clear="onSearch"
         />
-        <el-button @click="onSearch">搜索</el-button>
-        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button type="primary" @click="onSearch">搜索</el-button>
+        <el-button :loading="loading" @click="load"><AppIcon v-if="!loading" name="refresh" :size="16" />刷新</el-button>
       </div>
     </header>
 
     <div v-if="loading && !groups.length" class="muted empty">加载中…</div>
-    <div v-else-if="!groups.length" class="muted empty">未发现重复（按番号）</div>
+    <ListStatus v-else-if="!groups.length" icon="check" title="未发现重复影片" :hint="q ? '没有匹配这个番号的重复项。' : '同一番号的不同文件会在这里分组显示。'" />
 
     <section v-for="group in groups" :key="group.number" class="group">
       <header class="group-head">
         <div class="group-title">
           <span class="num">{{ group.number }}</span>
-          <span class="muted">· {{ group.count }} 份</span>
+          <span class="copies">{{ group.count }} 份</span>
         </div>
         <div class="group-actions">
           <el-button size="small" text @click="selectGroup(group, !groupAllSelected(group))">
@@ -220,15 +222,17 @@ onMounted(() => {
         </div>
       </header>
       <ul class="rows">
-        <li v-for="item in group.items" :key="item.id" class="row">
+        <li v-for="item in group.items" :key="item.id" class="row" :class="{ selected: isSelected(item.id) }">
           <el-checkbox
+            :aria-label="'选择 ' + item.filename"
             :model-value="isSelected(item.id)"
             @change="(v: boolean | string | number) => toggle(item.id, Boolean(v))"
           />
-          <button type="button" class="thumb" @click="openDetail(item.id)">
+          <button type="button" class="thumb" :aria-label="'查看 ' + item.filename" @click="openDetail(item.id)">
             <FallbackImage
               :key="`${imageVersion}:${item.id}`"
-              :urls="mediaImageCandidates(item)"
+              card
+              :urls="cardImageCandidates(item)"
               alt=""
             >
               <CoverPlaceholder
@@ -277,6 +281,13 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.duplicates-page {
+  max-width: 1250px;
+}
+.copies {
+  font-size: 13px;
+  color: var(--muted);
+}
 .duplicates-page.has-bar {
   padding-bottom: 104px;
 }
@@ -310,10 +321,9 @@ onMounted(() => {
   text-align: center;
 }
 .group {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  margin-bottom: var(--space-4);
+  background: var(--bg-elevated);
+  border-radius: var(--radius-xl);
+  margin-bottom: 26px;
   overflow: hidden;
 }
 .group-head {
@@ -327,6 +337,9 @@ onMounted(() => {
 }
 .group-title {
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: baseline;
   gap: var(--space-2);
 }
@@ -347,12 +360,32 @@ onMounted(() => {
 }
 .row {
   display: grid;
-  grid-template-columns: auto 96px minmax(0, 1fr);
+  grid-template-columns: 44px 138px minmax(0, 1fr);
   gap: var(--space-3);
   align-items: center;
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
   transition: background-color var(--dur-1) var(--ease-out);
+}
+.row :deep(.el-checkbox) {
+  height: 44px;
+  justify-content: center;
+  margin: 0;
+}
+.row :deep(.el-checkbox__inner) {
+  border-radius: 50%;
+  width: 21px;
+  height: 21px;
+}
+.row :deep(.el-checkbox__inner::after) {
+  top: 4px;
+  left: 7px;
+}
+.row.selected {
+  background: var(--accent-soft);
+}
+.group-actions :deep(.el-button) {
+  min-height: 44px;
 }
 .row:hover {
   background: var(--panel-hover);
@@ -361,7 +394,7 @@ onMounted(() => {
   border-bottom: none;
 }
 .thumb {
-  width: 96px;
+  width: 100%;
   aspect-ratio: var(--poster-ratio);
   border: none;
   padding: 0;
@@ -389,6 +422,7 @@ onMounted(() => {
 }
 .lib {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .pill {
   font-size: var(--text-2xs);
@@ -424,6 +458,29 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.line2 {
+  color: var(--text);
+  font-size: 15px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .row {
+    grid-template-columns: 44px 84px minmax(0, 1fr);
+    gap: 8px;
+    padding: 14px 12px 14px 0;
+  }
+  .line2 {
+    font-size: 13px;
+  }
+  .group-head {
+    padding-block: 8px;
+  }
+  .head-actions .el-button {
+    flex: 1;
+    margin: 0;
+  }
+}
 .action-bar {
   position: fixed;
   left: 0;
@@ -443,7 +500,7 @@ onMounted(() => {
 }
 @media (min-width: 861px) {
   .action-bar {
-    left: calc(224px + var(--gutter));
+    left: var(--gutter);
     right: var(--gutter);
     bottom: 20px;
     width: fit-content;
@@ -452,11 +509,6 @@ onMounted(() => {
     border: 1px solid var(--border);
     border-radius: var(--radius-full);
     box-shadow: var(--shadow-lg);
-  }
-}
-@media (max-width: 1100px) and (min-width: 861px) {
-  .action-bar {
-    left: calc(190px + var(--gutter));
   }
 }
 </style>

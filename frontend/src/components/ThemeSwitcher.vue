@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ThemePreview from './ThemePreview.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { type ThemeId, useTheme } from '@/composables/useTheme'
 
@@ -121,36 +122,7 @@ onBeforeUnmount(() => {
             :aria-checked="theme === item.id"
             @click="pickTheme(item.id)"
           >
-            <span
-              class="mini-stage"
-              :style="{
-                background: item.preview.bg,
-                borderColor: item.preview.border,
-              }"
-              aria-hidden="true"
-            >
-              <span
-                class="mini-rail"
-                :style="{
-                  background: item.preview.sidebar,
-                  borderColor: item.preview.border,
-                }"
-              >
-                <i class="mini-dot" :style="{ background: item.preview.accent }" />
-                <i class="mini-nav" :style="{ background: item.preview.accentSoft }" />
-                <i class="mini-nav muted-bar" :style="{ background: item.preview.border }" />
-              </span>
-              <span class="mini-body">
-                <span class="mini-bar" :style="{ background: item.preview.panel, borderColor: item.preview.border }">
-                  <i :style="{ background: item.preview.accent }" />
-                </span>
-                <span class="mini-cards">
-                  <i :style="{ background: item.preview.card1 }" />
-                  <i :style="{ background: item.preview.card2 }" />
-                </span>
-              </span>
-            </span>
-
+            <ThemePreview class="mini-stage" :palette="item.preview" />
             <span class="option-meta">
               <span class="option-row">
                 <span class="option-name">{{ item.name }}</span>
@@ -185,7 +157,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 36px;
+  height: 44px;
   padding: 0 11px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -202,7 +174,7 @@ onBeforeUnmount(() => {
 }
 
 .compact .theme-trigger {
-  width: 36px;
+  width: 44px;
   padding: 0;
 }
 
@@ -234,7 +206,9 @@ onBeforeUnmount(() => {
   position: absolute;
   top: calc(100% + 10px);
   right: 0;
-  width: 332px;
+  width: min(332px, calc(100vw - 28px));
+  max-height: calc(100dvh - 112px);
+  overflow-y: auto;
   padding: 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -270,7 +244,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 30px;
+  min-height: 44px;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
@@ -325,74 +299,10 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
 }
 
-.mini-stage {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+.theme-option .mini-stage {
   height: 54px;
   border-radius: 6px;
-  border: 1px solid transparent;
-  overflow: hidden;
 }
-
-.mini-rail {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 6px 4px;
-  border-right: 1px solid transparent;
-}
-
-.mini-dot {
-  width: 8px;
-  height: 4px;
-  border-radius: 2px;
-}
-
-.mini-nav {
-  width: 100%;
-  height: 5px;
-  border-radius: 2px;
-}
-
-.mini-nav.muted-bar {
-  width: 72%;
-  opacity: 0.65;
-}
-
-.mini-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px;
-}
-
-.mini-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  height: 10px;
-  padding: 0 4px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-}
-
-.mini-bar i {
-  width: 12px;
-  height: 4px;
-  border-radius: 2px;
-}
-
-.mini-cards {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 4px;
-  flex: 1;
-}
-
-.mini-cards i {
-  border-radius: 3px;
-}
-
 .option-meta {
   display: flex;
   flex-direction: column;
@@ -440,7 +350,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -477,7 +387,7 @@ onBeforeUnmount(() => {
     display: none;
   }
   .theme-trigger {
-    width: 36px;
+    width: 44px;
     padding: 0;
   }
   .trigger-dot {

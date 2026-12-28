@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import AppIcon from './AppIcon.vue'
+
 defineProps<{
+  icon?: string
   title: string
   hint?: string
   error?: boolean
@@ -9,6 +12,7 @@ defineProps<{
 
 <template>
   <div class="list-status" :class="{ compact }">
+    <AppIcon v-if="!compact" :name="icon || (error ? 'info' : 'film')" :size="38" />
     <div :role="error ? 'alert' : 'status'">
       <p class="status-title">{{ title }}</p>
       <p v-if="hint" class="status-hint">{{ hint }}</p>
@@ -23,15 +27,15 @@ defineProps<{
   justify-items: center;
   align-content: center;
   gap: 16px;
-  min-height: 220px;
+  min-height: clamp(240px, 42svh, 460px);
   padding: 24px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  color: var(--muted);
   text-align: center;
   overflow-wrap: anywhere;
 }
 .list-status.compact {
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -44,6 +48,7 @@ defineProps<{
 .status-title {
   margin: 0;
   color: var(--text);
+  font-size: 18px;
   font-weight: 600;
 }
 .status-hint {

@@ -24,8 +24,12 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_library_path(lib: Library) -> Path:
+    return resolve_library_root(lib.path)
+
+
+def resolve_library_root(path: str) -> Path:
     settings = get_settings()
-    p = Path(lib.path)
+    p = Path(path)
     if not p.is_absolute():
         p = settings.media_root_path / p
     return p.resolve()

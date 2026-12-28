@@ -40,26 +40,10 @@ const caption = computed(() => props.number || props.title || '')
   gap: 16px;
   padding: 18px;
   overflow: hidden;
-  background:
-    radial-gradient(circle at 30% 20%, var(--accent-soft), transparent 65%),
-    hsl(var(--mono-hue), var(--placeholder-s), var(--placeholder-l));
+  background: linear-gradient(150deg,
+    hsl(var(--mono-hue) var(--placeholder-s) calc(var(--placeholder-l) + 7%)),
+    hsl(var(--mono-hue) var(--placeholder-s) calc(var(--placeholder-l) - 6%)));
   color: var(--placeholder-fg);
-}
-.cover-placeholder::before {
-  content: '';
-  position: absolute;
-  inset: 14px;
-  border: 1px solid var(--placeholder-frame);
-  border-radius: 5px;
-}
-.cover-placeholder::after {
-  content: '';
-  width: 30px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--placeholder-bar);
-  position: absolute;
-  bottom: 34px;
 }
 .glyph {
   position: relative;
@@ -89,11 +73,5 @@ const caption = computed(() => props.number || props.title || '')
 }
 .xs .glyph {
   font-size: 24px;
-}
-.xs::before {
-  inset: 6px;
-}
-.xs::after {
-  display: none;
 }
 </style>

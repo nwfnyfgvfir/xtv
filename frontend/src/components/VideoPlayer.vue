@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import Artplayer from 'artplayer'
+import AppIcon from '@/components/AppIcon.vue'
 import { putProgress, startPlaybackSession } from '@/api/media'
-import type { PlaybackSession, ProgressUpdate, SubtitleTrack } from '@/api/types'
+import type { PlaybackSession, PlayInfo, ProgressUpdate, SubtitleTrack } from '@/api/types'
 import { useAuth } from '@/composables/useAuth'
+import { usePlaybackRecovery } from '@/composables/usePlaybackRecovery'
 import { useTheme } from '@/composables/useTheme'
 import { formatTime } from '@/utils/format'
 
@@ -14,18 +16,30 @@ const props = withDefaults(
   defineProps<{
     mediaId: number
     src: string
+    resumePosition: number
+    resolvePlay: () => Promise<PlayInfo>
     autoplay?: boolean
     subtitles?: SubtitleTrack[]
   }>(),
   { subtitles: () => [] },
 )
+const { playbackStatus, monitorPlayback } = usePlaybackRecovery(() => props.resolvePlay())
 const containerRef = ref<HTMLDivElement | null>(null)
 let player: Artplayer | null = null
 let timer: number | undefined
-let unlockFabEl: HTMLElement | null = null
+const lockTarget = shallowRef<HTMLElement>()
+const playerRoot = shallowRef<HTMLElement>()
+const lockButton = ref<HTMLButtonElement>()
+const unlockButton = ref<HTMLButtonElement>()
+const screenLocked = ref(false)
+const unlockVisible = ref(false)
+let unlockTimer: number | undefined
 let gestureLayerEl: HTMLElement | null = null
 
 const DBLCLICK_MS = 300
+const UNLOCK_HIDE_MS = 2400
+const HOLD_MS = 450
+const HOLD_RATE = 2
 const DRAG_THRESHOLD_PX = 8
 const SEEK_RATIO = 0.5
 // Artplayer default is 3000ms; too short after single-tap show.
@@ -38,7 +52,7 @@ type DragState = {
   startTime: number
   width: number
   dragging: boolean
-  moved: boolean
+  holdRate?: number
 }
 
 type MutableLockPlayer = Artplayer & { isLock: boolean }
@@ -46,8 +60,8 @@ type MutableLockPlayer = Artplayer & { isLock: boolean }
 let drag: DragState | null = null
 let lastTapAt = 0
 let lastTapX = 0
-let suppressClickUntil = 0
 let singleTapTimer: number | undefined
+let holdTimer: number | undefined
 // Snapshot at pointerdown so deferred single-tap is not flipped by desktop-path
 // mousemove (tablets often synthesize mousemove → Artplayer show=true before toggle).
 let controlsVisibleOnPointerDown = false
@@ -76,21 +90,18 @@ function setPlayerLock(art: Artplayer, locked: boolean) {
   art.emit('lock', locked)
 }
 
-function syncUnlockFab(locked: boolean) {
-  if (!unlockFabEl) return
-  // Floating unlock for all platforms (Artplayer built-in lock layer is mobile-only
-  // and sits under our full-area gesture layer, so it is not usable).
-  unlockFabEl.style.display = locked ? 'flex' : 'none'
-  unlockFabEl.style.pointerEvents = locked ? 'auto' : 'none'
+function revealUnlock() {
+  window.clearTimeout(unlockTimer)
+  unlockVisible.value = true
+  unlockTimer = window.setTimeout(() => { unlockVisible.value = false }, UNLOCK_HIDE_MS)
 }
 
-function syncGestureLayer(_locked: boolean) {
-  // Keep the full-area gesture layer capturing while locked. Unlock FAB sits at a
-  // higher z-index and does not need the layer disabled; pointer-events:none lets
-  // clicks fall through to $video, where Artplayer's desktop click toggles play
-  // without checking isLock.
-  if (gestureLayerEl) {
-    gestureLayerEl.style.pointerEvents = 'auto'
+function toggleLock(event: MouseEvent) {
+  if (!player) return
+  const lock = !isPlayerLocked(player)
+  setPlayerLock(player, lock)
+  if (event.detail === 0) {
+    void nextTick(() => (lock ? unlockButton : lockButton).value?.focus({ preventScroll: true }))
   }
 }
 
@@ -158,24 +169,38 @@ function openPlaybackSession(state: PlayerProgress) {
   return state.opening
 }
 
-async function restore(art: Artplayer, state: PlayerProgress) {
-  try {
-    const session = await openPlaybackSession(state)
-    if (player !== art || state.sequence || art.currentTime >= 1 || session.position_sec < 5) return
-    art.currentTime = session.position_sec
-    state.last = {
-      position_sec: session.position_sec,
-      duration_sec: session.duration_sec ?? undefined,
-      completed: false,
-    }
-  } catch {
-    // The next save can retry while playback continues.
+function preparePlayback(art: Artplayer, state: PlayerProgress) {
+  // Open the write session alongside media loading. A late response is still
+  // needed for saves, but must never pull a playing video back to an old point.
+  let position = props.resumePosition
+  void openPlaybackSession(state).then((session) => {
+    if (!art.isReady) position = session.position_sec
+  }).catch(() => {
+    // The next save retries the session. The detail response already has progress.
+  })
+  function restorePosition() {
+    if (player !== art || state.sequence || art.currentTime >= 1) return
+    if (position < 5 || position >= art.duration) return
+    art.currentTime = position
+    state.last = { position_sec: position, duration_sec: art.duration, completed: false }
   }
+  // On a range-capable source we can skip decoding the opening frames.
+  // Some sources only expose their seekable timeline at canplay.
+  art.on('video:loadedmetadata', () => {
+    if (!art.isReady && art.video.seekable.length) restorePosition()
+  })
+  art.once('ready', () => {
+    if (player !== art) return
+    restorePosition()
+    if (props.autoplay && art.template.$video.paused) void art.play().catch(() => undefined)
+  })
 }
 
 function save(opts?: { keepalive?: boolean; completed?: boolean }) {
   const state = progress
   if (!state || !player) return
+  // Replacing a failed source temporarily resets currentTime to zero.
+  if (player.template.$video.readyState === HTMLMediaElement.HAVE_NOTHING) return
   const keepalive = opts?.keepalive && typeof fetch !== 'undefined'
   const t = player.currentTime
   const d = player.duration
@@ -224,13 +249,38 @@ function save(opts?: { keepalive?: boolean; completed?: boolean }) {
 }
 
 function onPageHide() {
+  cancelGesture()
   save({ keepalive: true })
 }
 
 function onVisibilityFlush() {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-    save({ keepalive: true })
+    onPageHide()
   }
+}
+
+function rememberPlaybackSettings(art: Artplayer) {
+  const { storage, video } = art
+  const rate = storage.get('playbackRate')
+  if (typeof rate === 'number' && Artplayer.PLAYBACK_RATE.includes(rate)) {
+    video.defaultPlaybackRate = video.playbackRate = rate
+  }
+  art.on('video:ratechange', () => {
+    const next = video.playbackRate
+    if (drag?.holdRate !== undefined || !Artplayer.PLAYBACK_RATE.includes(next)) return
+    if (next !== video.defaultPlaybackRate) {
+      video.defaultPlaybackRate = next
+      storage.set('playbackRate', next)
+    }
+  })
+
+  // Keep the last audible volume so unmuting also works without a slider.
+  video.muted = storage.get('muted') === true
+  art.on('video:volumechange', () => {
+    const muted = video.muted || video.volume === 0
+    if (video.volume > 0 && video.volume !== storage.get('volume')) storage.set('volume', video.volume)
+    if (muted !== storage.get('muted')) storage.set('muted', muted)
+  })
 }
 
 function setPlayedBar(next: number, duration: number) {
@@ -277,21 +327,41 @@ function seekOrToggleByX(clientX: number, target: HTMLElement) {
   }
 }
 
+function cancelGesture() {
+  window.clearTimeout(holdTimer)
+  clearSingleTapTimer()
+  lastTapAt = 0
+  const active = drag
+  drag = null
+  if (!active) return
+  if (gestureLayerEl?.hasPointerCapture(active.pointerId)) {
+    gestureLayerEl.releasePointerCapture(active.pointerId)
+  }
+  if (!player) return
+  if (active.holdRate !== undefined) player.playbackRate = active.holdRate
+  if (active.dragging) {
+    setPlayedBar(player.currentTime, player.duration)
+    player.notice.show = false
+  }
+}
+
 function bindGestureLayer(el: HTMLElement) {
   el.style.touchAction = 'pan-y'
   el.style.userSelect = 'none'
+  el.style.setProperty('-webkit-touch-callout', 'none')
   ;(el.style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect = 'none'
 
   const onPointerDown = (e: PointerEvent) => {
     if (!player || e.button !== 0) return
     if (isPlayerLocked(player)) {
-      // Swallow so clicks never reach $video (Artplayer desktop click toggles play).
       e.preventDefault()
       e.stopPropagation()
       return
     }
-    // Only primary pointer
-    if (drag) return
+    if (drag || !e.isPrimary) {
+      cancelGesture()
+      return
+    }
     try {
       controlsVisibleOnPointerDown = Boolean(player.controls.show)
     } catch {
@@ -305,7 +375,15 @@ function bindGestureLayer(el: HTMLElement) {
       startTime: player.currentTime || 0,
       width: rect.width || 1,
       dragging: false,
-      moved: false,
+    }
+    if (!player.video.paused) {
+      holdTimer = window.setTimeout(() => {
+        if (!player || !drag || drag.dragging || player.video.paused || isPlayerLocked(player)) return
+        clearSingleTapTimer()
+        lastTapAt = 0
+        drag.holdRate = player.playbackRate
+        player.playbackRate = HOLD_RATE
+      }, HOLD_MS)
     }
     try {
       el.setPointerCapture(e.pointerId)
@@ -316,7 +394,7 @@ function bindGestureLayer(el: HTMLElement) {
 
   const onPointerMove = (e: PointerEvent) => {
     if (!player || !drag || e.pointerId !== drag.pointerId) return
-    if (isPlayerLocked(player)) {
+    if (isPlayerLocked(player) || drag.holdRate !== undefined) {
       e.preventDefault()
       e.stopPropagation()
       return
@@ -325,13 +403,13 @@ function bindGestureLayer(el: HTMLElement) {
     const dy = e.clientY - drag.startY
     if (!drag.dragging) {
       if (Math.abs(dx) < DRAG_THRESHOLD_PX && Math.abs(dy) < DRAG_THRESHOLD_PX) return
+      window.clearTimeout(holdTimer)
       // Prefer horizontal swipe for seek
       if (Math.abs(dx) < Math.abs(dy)) {
-        drag = null
+        cancelGesture()
         return
       }
       drag.dragging = true
-      drag.moved = true
       lastTapAt = 0
       clearSingleTapTimer()
     }
@@ -349,21 +427,19 @@ function bindGestureLayer(el: HTMLElement) {
     }
   }
 
+  const cancelPointer = (e: PointerEvent) => {
+    if (drag?.pointerId === e.pointerId) cancelGesture()
+  }
+
   const endPointer = (e: PointerEvent) => {
-    if (isPlayerLocked(player)) {
+    if (!drag || e.pointerId !== drag.pointerId) return
+    window.clearTimeout(holdTimer)
+    if (isPlayerLocked(player) || drag.holdRate !== undefined) {
       e.preventDefault()
       e.stopPropagation()
-      drag = null
-      try {
-        el.releasePointerCapture(e.pointerId)
-      } catch {
-        /* ignore */
-      }
-      lastTapAt = 0
-      clearSingleTapTimer()
+      cancelGesture()
       return
     }
-    if (!drag || e.pointerId !== drag.pointerId) return
     const wasDrag = drag.dragging
     const clientX = e.clientX
     const startTime = drag.startTime
@@ -382,8 +458,6 @@ function bindGestureLayer(el: HTMLElement) {
         const delta = (dx / width) * duration * SEEK_RATIO
         commitSeek(startTime + delta)
       }
-      // Suppress the synthetic click that follows a drag.
-      suppressClickUntil = Date.now() + 350
       lastTapAt = 0
       clearSingleTapTimer()
       return
@@ -411,30 +485,36 @@ function bindGestureLayer(el: HTMLElement) {
     // never bubble/fall through to Artplayer's $video click → toggle.
     e.preventDefault()
     e.stopPropagation()
-    if (isPlayerLocked(player) || Date.now() < suppressClickUntil) return
+    // Wait for the tap to finish before showing the button under the pointer.
+    if (isPlayerLocked(player)) revealUnlock()
   }
 
   el.addEventListener('pointerdown', onPointerDown)
   el.addEventListener('pointermove', onPointerMove)
   el.addEventListener('pointerup', endPointer)
-  el.addEventListener('pointercancel', endPointer)
+  el.addEventListener('pointercancel', cancelPointer)
+  el.addEventListener('lostpointercapture', cancelPointer)
   el.addEventListener('click', onClick)
+  window.addEventListener('blur', cancelGesture)
 
   gestureCleanups.push(() => {
     el.removeEventListener('pointerdown', onPointerDown)
     el.removeEventListener('pointermove', onPointerMove)
     el.removeEventListener('pointerup', endPointer)
-    el.removeEventListener('pointercancel', endPointer)
+    el.removeEventListener('pointercancel', cancelPointer)
+    el.removeEventListener('lostpointercapture', cancelPointer)
     el.removeEventListener('click', onClick)
+    window.removeEventListener('blur', cancelGesture)
   })
 }
 
 function destroy() {
+  cancelGesture()
   clearGestureCleanups()
-  clearSingleTapTimer()
-  drag = null
-  lastTapAt = 0
-  unlockFabEl = null
+  window.clearTimeout(unlockTimer)
+  lockTarget.value = undefined
+  playerRoot.value = undefined
+  screenLocked.value = false
   gestureLayerEl = null
   if (timer) {
     window.clearInterval(timer)
@@ -509,6 +589,7 @@ function create() {
     url: props.src,
     theme: currentTheme.value.preview.accent,
     autoplay: false,
+    moreVideoAttr: { preload: props.autoplay ? 'auto' : 'metadata' },
     autoSize: false,
     autoMini: false,
     screenshot: false,
@@ -567,21 +648,9 @@ function create() {
         name: 'screen-lock',
         position: 'right',
         index: 10,
-        html: '锁',
+        html: '',
         tooltip: '锁屏',
-        style: {
-          padding: '0 8px',
-          color: '#fff',
-        },
-        click() {
-          if (!player || isPlayerLocked(player)) return
-          setPlayerLock(player, true)
-          try {
-            player.controls.show = false
-          } catch {
-            /* ignore */
-          }
-        },
+        mounted(el) { lockTarget.value = el },
       },
     ],
     // Full-area gesture layer sits above video but below controls.
@@ -611,105 +680,40 @@ function create() {
           gestureLayerEl = null
         },
       },
-      {
-        name: 'unlock-fab',
-        html: '开锁',
-        style: {
-          position: 'absolute',
-          right: '12px',
-          top: '50%',
-          transform: 'translateY(-50%)',
-          zIndex: '80',
-          display: 'none',
-          alignItems: 'center',
-          justifyContent: 'center',
-          minWidth: '48px',
-          height: '48px',
-          padding: '0 14px',
-          borderRadius: 'var(--radius-full)',
-          background: 'oklch(12% 0.01 75 / 0.72)',
-          border: '1px solid oklch(100% 0 0 / 0.18)',
-          color: '#fff',
-          fontSize: '14px',
-          cursor: 'pointer',
-          userSelect: 'none',
-          webkitUserSelect: 'none',
-          touchAction: 'manipulation',
-          pointerEvents: 'none',
-        },
-        click() {
-          if (!player) return
-          setPlayerLock(player, false)
-        },
-        mounted(el) {
-          unlockFabEl = el
-          // Direct listeners: more reliable than Artplayer proxy click on mobile.
-          const unlock = (e: Event) => {
-            e.preventDefault()
-            e.stopPropagation()
-            if (!player || !isPlayerLocked(player)) return
-            setPlayerLock(player, false)
-          }
-          el.addEventListener('pointerup', unlock)
-          el.addEventListener('click', unlock)
-          ;(el as HTMLElement & { __unlockHandlers?: () => void }).__unlockHandlers = () => {
-            el.removeEventListener('pointerup', unlock)
-            el.removeEventListener('click', unlock)
-          }
-          syncUnlockFab(isPlayerLocked(player))
-        },
-        beforeUnmount(el) {
-          const node = el as HTMLElement & { __unlockHandlers?: () => void }
-          try {
-            node.__unlockHandlers?.()
-          } catch {
-            /* ignore */
-          }
-          unlockFabEl = null
-        },
-      },
     ],
   })
 
   // Web fullscreen moves this element to <body>, outside the Vue wrapper.
   player.template.$player.classList.add('tv-video-player')
 
-  player.on('lock', (state: boolean) => {
-    syncUnlockFab(state)
-    syncGestureLayer(state)
-    if (state) {
-      drag = null
-      clearSingleTapTimer()
-      lastTapAt = 0
-      try {
-        player!.controls.show = false
-      } catch {
-        /* ignore */
-      }
-      try {
-        player!.notice.show = '已锁屏'
-      } catch {
-        /* ignore */
-      }
+  const art = player
+  playerRoot.value = art.template.$player
+  art.on('lock', (locked: boolean) => {
+    screenLocked.value = locked
+    if (locked) {
+      cancelGesture()
+      art.setting.show = false
+      art.controls.show = false
+      art.notice.show = false
+      revealUnlock()
     } else {
-      try {
-        player!.notice.show = '已解锁'
-      } catch {
-        /* ignore */
-      }
+      window.clearTimeout(unlockTimer)
+      art.controls.show = true
+      art.notice.show = '已解锁'
     }
   })
 
-  const art = player
   const state: PlayerProgress = { mediaId: props.mediaId, sequence: 0 }
   progress = state
-  art.on('ready', async () => {
-    await restore(art, state)
-    if (player === art && props.autoplay && art.template.$video.paused) {
-      void art.play().catch(() => undefined)
-    }
-  })
-  art.on('video:pause', () => save())
+  rememberPlaybackSettings(art)
+  preparePlayback(art, state)
+  monitorPlayback(art)
+  const onPlaybackStopped = () => {
+    cancelGesture()
+    save()
+  }
+  art.on('video:pause', onPlaybackStopped)
+  art.on('video:error', onPlaybackStopped)
   art.on('video:ended', () => save({ completed: true }))
 
   timer = window.setInterval(() => {
@@ -729,15 +733,13 @@ onBeforeUnmount(() => {
   destroy()
 })
 
-watch(
-  () =>
-    [
-      props.mediaId,
-      props.src,
-      (props.subtitles || []).map((t) => `${t.url}|${t.type}|${t.default ? 1 : 0}`).join(';'),
-    ] as const,
-  () => create(),
-)
+// Compare each value, not a new tuple on every parent render. Recreating an
+// unchanged player would open a second session and invalidate the first writer.
+watch([
+  () => props.mediaId,
+  () => props.src,
+  () => (props.subtitles || []).map((t) => `${t.url}|${t.type}|${t.default ? 1 : 0}`).join(';'),
+], create)
 
 watch(currentTheme, (next) => {
   if (player) player.theme = next.preview.accent
@@ -747,8 +749,31 @@ watch(currentTheme, (next) => {
 <template>
   <div class="video-player">
     <div ref="containerRef" class="player" />
+    <Teleport v-if="lockTarget" :to="lockTarget">
+      <button ref="lockButton" class="lock-button" type="button" aria-label="锁屏"
+        :disabled="screenLocked" @click.stop="toggleLock" @keydown.space.stop>
+        <AppIcon name="lock" :size="22" />
+      </button>
+    </Teleport>
+    <Teleport v-if="screenLocked && playerRoot" :to="playerRoot">
+      <button ref="unlockButton" type="button" class="art-layer-unlock-fab unlock-button"
+        :class="{ concealed: !unlockVisible }" aria-label="解除锁屏"
+        @pointerdown.stop="revealUnlock" @click.stop="toggleLock" @keydown.space.stop>
+        <AppIcon class="closed-lock" name="lock" :size="21" />
+        <AppIcon class="open-lock" name="unlock" :size="21" />
+        <span>解锁</span>
+      </button>
+    </Teleport>
+    <Teleport v-if="playbackStatus" :to="playbackStatus.target">
+      <div class="playback-status" :class="{ actionable: playbackStatus.retry }" role="status">
+        <span>{{ playbackStatus.message }}</span>
+        <button v-if="playbackStatus.retry" type="button" @click.stop="playbackStatus.retry">
+          重新加载
+        </button>
+      </div>
+    </Teleport>
     <p class="hint muted">
-      滑动快进/快退 · 双击左 -10s · 双击右 +10s · 双击中切换 · 单击显示/隐藏控制栏 · 「锁」锁屏 · 锁屏后点「开锁」
+      长按 2 倍速，松开恢复 · 横滑调进度 · 双击左右快退/快进 10 秒 · 双击中间播放/暂停 · 单击显隐控制栏 · 锁屏后轻点画面显示解锁按钮
     </p>
   </div>
 </template>
@@ -765,6 +790,111 @@ watch(currentTheme, (next) => {
   background: #000;
   border-radius: var(--radius-md);
   overflow: hidden;
+}
+.lock-button,
+.unlock-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: white;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.lock-button {
+  width: 100%;
+  height: 100%;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 50%;
+  transition: transform .18s;
+}
+.lock-button:active { transform: scale(.88) }
+.lock-button .app-icon,
+.unlock-button .app-icon {
+  fill: none;
+  stroke-width: 1.9;
+}
+.unlock-button {
+  position: absolute;
+  top: 50%;
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 85;
+  transform: translateY(-50%);
+  height: 46px;
+  min-width: 46px;
+  border-radius: 999px;
+  background: rgb(12 16 21 / 72%);
+  box-shadow: inset 0 0 0 1px #ffffff38, 0 3px 12px #0002;
+  backdrop-filter: blur(16px);
+  padding: 0 12.5px;
+  font: 550 14px/1 var(--font-body);
+  gap: 9px;
+  white-space: nowrap;
+  transition: opacity .2s, background .2s, transform .18s;
+}
+/* Keep the button reachable by Tab, with no invisible tap target over the video. */
+.unlock-button.concealed:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0);
+  transition: opacity .16s, transform 0s .16s;
+}
+.unlock-button .closed-lock { color: color-mix(in srgb, var(--art-theme) 63%, white) }
+.unlock-button .open-lock { display: none }
+.unlock-button:active { transform: translateY(-50%) scale(.94) }
+.lock-button:focus-visible, .unlock-button:focus-visible { outline: 2px solid white; outline-offset: 1px }
+@media (hover: hover) {
+  .lock-button:hover { transform: scale(1.08) }
+  .unlock-button:hover { background: rgb(12 16 21 / 88%) }
+  .unlock-button:hover .closed-lock { display: none }
+  .unlock-button:hover .open-lock { display: block }
+}
+/* Keep the center play button from intercepting taps while paused and locked. */
+:global(.tv-video-player.art-lock .art-mask) { visibility: hidden }
+@media (prefers-reduced-motion: reduce) {
+  .lock-button, .unlock-button, .unlock-button.concealed:not(:focus-visible) { transition: none }
+}
+.playback-status {
+  position: absolute;
+  z-index: 75;
+  left: 50%;
+  top: calc(50% + 28px);
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border-radius: 10px;
+  color: white;
+  background: rgb(15 18 22 / 90%);
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.playback-status.actionable {
+  top: 50%;
+  padding: 6px 6px 6px 16px;
+}
+.playback-status button {
+  padding: 0 14px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 7px;
+  background: #fff;
+  color: #121519;
+  font: inherit;
+  font-weight: 600;
+  pointer-events: auto;
+  cursor: pointer;
+}
+:global(.tv-video-player.art-lock .playback-status button) {
+  display: none;
 }
 .hint {
   margin: var(--space-2) 0 0;
@@ -822,12 +952,6 @@ watch(currentTheme, (next) => {
     display: flex;
   }
   :global(.tv-video-player.art-video-player.art-fullscreen-web .art-controls .art-control-fullscreen) {
-    display: none;
-  }
-}
-/* Narrow phones use the system volume buttons. */
-@media (max-width: 400px) {
-  :global(.tv-video-player.art-video-player .art-controls .art-control-volume) {
     display: none;
   }
 }

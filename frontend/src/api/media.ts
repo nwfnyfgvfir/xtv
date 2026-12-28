@@ -193,10 +193,13 @@ export const rescrapeActorImage = (id: number) =>
 export const listActorMedia = (
   id: number,
   params?: { page?: number; page_size?: number; sort?: string },
-) => client.get<PaginatedMedia>(`/actors/${id}/media`, { params }).then((r) => r.data)
+  signal?: AbortSignal,
+) => client.get<PaginatedMedia>(`/actors/${id}/media`, { params, signal }).then((r) => r.data)
 
 export const playMedia = (id: number, signal?: AbortSignal) =>
-  client.get<PlayInfo>(`/media/${id}/play`, { signal }).then((r) => r.data)
+  client.get<PlayInfo>(`/media/${id}/play`, {
+    signal, timeout: 12000, timeoutErrorMessage: '获取播放地址超时，请重试',
+  }).then((r) => r.data)
 
 export const startPlaybackSession = (id: number) =>
   client.post<PlaybackSession>(`/media/${id}/progress/session`, undefined, { timeout: 4000 }).then((r) => r.data)
@@ -222,10 +225,13 @@ export const restoreProgress = (id: number, reset: ProgressReset) =>
     return r.data
   })
 
-export const getSettings = () => client.get<Settings>('/settings').then((r) => r.data)
+export const getSettings = (includeProviders = true) =>
+  client.get<Settings>('/settings', {
+    params: includeProviders ? undefined : { include_providers: false },
+  }).then((r) => r.data)
 
 export const updateSettings = (body: Record<string, unknown>) =>
-  client.put<Settings>('/settings', body).then((r) => r.data)
+  client.put<Settings>('/settings', body, { params: { include_providers: false } }).then((r) => r.data)
 
 export const getMovieProviders = (source?: ScrapeSource) =>
   client

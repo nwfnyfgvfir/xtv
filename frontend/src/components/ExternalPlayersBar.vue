@@ -2,7 +2,6 @@
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
-import { playMedia } from '@/api/media'
 import type { PlayInfo } from '@/api/types'
 import { getErrorMessage } from '@/utils/errors'
 import {
@@ -19,13 +18,9 @@ import {
 } from '@/utils/externalPlayers'
 
 const props = defineProps<{
-  mediaId: number
+  resolvePlay: () => Promise<PlayInfo>
   name: string
   play?: PlayInfo | null
-}>()
-
-const emit = defineEmits<{
-  'play-resolved': [info: PlayInfo]
 }>()
 
 const busy = ref(false)
@@ -33,7 +28,6 @@ const prefetching = ref(false)
 const showAll = ref(loadShowAllPlayers())
 const expanded = ref(false)
 const playersId = useId()
-const localPlay = ref<PlayInfo | null>(null)
 const absUrl = ref<string | null>(null)
 const mobile = isMobileBrowser()
 
@@ -41,7 +35,6 @@ watch(
   () => props.play,
   (v) => {
     if (v) {
-      localPlay.value = v
       try {
         absUrl.value = toAbsolutePlayUrl(v)
       } catch {
@@ -70,21 +63,9 @@ function toggleShowAll() {
   saveShowAllPlayers(showAll.value)
 }
 
-async function ensurePlayInfo(): Promise<PlayInfo> {
-  if (localPlay.value) return localPlay.value
-  if (props.play) {
-    localPlay.value = props.play
-    return props.play
-  }
-  const info = await playMedia(props.mediaId)
-  localPlay.value = info
-  emit('play-resolved', info)
-  return info
-}
-
 async function resolveAbsUrl(): Promise<string> {
   if (absUrl.value) return absUrl.value
-  const info = await ensurePlayInfo()
+  const info = props.play ?? await props.resolvePlay()
   const abs = toAbsolutePlayUrl(info)
   absUrl.value = abs
   return abs
@@ -108,23 +89,6 @@ async function prefetch() {
 onMounted(() => {
   void prefetch()
 })
-
-watch(
-  () => props.mediaId,
-  () => {
-    expanded.value = false
-    localPlay.value = props.play ?? null
-    absUrl.value = null
-    if (props.play) {
-      try {
-        absUrl.value = toAbsolutePlayUrl(props.play)
-      } catch {
-        absUrl.value = null
-      }
-    }
-    void prefetch()
-  },
-)
 
 /**
  * Mobile: allow default <a href> navigation so the OS receives a real user gesture
@@ -214,15 +178,15 @@ async function onCopy() {
     <button
       type="button"
       class="ep-disclosure"
+      aria-label="外部播放"
+      title="外部播放"
       :aria-expanded="expanded"
-      :aria-controls="playersId"
+      :aria-controls="expanded ? playersId : undefined"
       @click="expanded = !expanded"
     >
-      <AppIcon name="external" :size="15" />
-      外部播放
-      <AppIcon class="ep-disclosure-arrow" name="down" :size="14" />
+      <AppIcon name="external" :size="20" />
     </button>
-    <div :id="playersId" class="ep-content" :class="{ expanded }">
+    <div v-if="expanded" :id="playersId" class="ep-content">
       <div class="ep-toolbar">
         <span class="ep-label">外部播放</span>
         <span v-if="prefetching && !absUrl" class="ep-status">准备地址…</span>
@@ -274,18 +238,13 @@ async function onCopy() {
 </template>
 
 <style scoped>
-.external-players {
-  margin: var(--space-1) 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-}
-.external-players.busy {
-  opacity: 0.85;
-}
-.ep-disclosure {
-  display: none;
+.external-players { display: contents }
+.ep-content {
+  grid-column: 1 / -1;
+  padding: 16px;
+  border-radius: 16px;
+  color: var(--text);
+  background: var(--panel);
 }
 .ep-toolbar {
   display: flex;
@@ -310,7 +269,7 @@ async function onCopy() {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: 30px;
+  min-height: 44px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-full);
   border: 1px solid var(--border);
@@ -357,8 +316,8 @@ async function onCopy() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
+  width: 46px;
+  height: 46px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
@@ -388,60 +347,5 @@ async function onCopy() {
   opacity: 0.55;
   cursor: wait;
   pointer-events: none;
-}
-@media (max-width: 720px) {
-  .external-players {
-    padding: var(--space-3);
-  }
-  .ep-icons {
-    gap: var(--space-2);
-  }
-  /* Larger tap targets on phone/tablet */
-  .ep-icon-btn {
-    width: 48px;
-    height: 48px;
-  }
-  .ep-icon-btn img {
-    width: 36px;
-    height: 36px;
-  }
-}
-@media (max-width: 640px) {
-  .ep-disclosure {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    width: 100%;
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--muted);
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .ep-disclosure:hover,
-  .ep-disclosure[aria-expanded='true'] {
-    color: var(--accent);
-  }
-  .ep-disclosure-arrow {
-    margin-left: auto;
-  }
-  .ep-disclosure[aria-expanded='true'] .ep-disclosure-arrow {
-    transform: rotate(180deg);
-  }
-  .ep-content:not(.expanded),
-  .ep-label {
-    display: none;
-  }
-  .ep-toolbar {
-    margin-bottom: 4px;
-  }
-  .ep-action,
-  .ep-toggle {
-    min-height: 44px;
-  }
 }
 </style>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import CoverPlaceholder from './CoverPlaceholder.vue'
 import FallbackImage from './FallbackImage.vue'
 import type { ContinueWatchingItem } from '@/api/types'
 import { formatTime } from '@/utils/format'
-import { mediaImageCandidates } from '@/utils/imageCandidates'
+import { cardImageCandidates } from '@/utils/imageCandidates'
 
-defineProps<{
+const props = defineProps<{
   items: ContinueWatchingItem[]
   hidingId: number | null
 }>()
@@ -15,6 +16,30 @@ const emit = defineEmits<{
   hide: [mediaId: number]
   viewAll: []
 }>()
+
+const rail = ref<HTMLElement>()
+const canGoBack = ref(false)
+const canGoForward = ref(false)
+let observer: ResizeObserver | undefined
+
+function syncRail() {
+  const el = rail.value
+  if (!el) return
+  canGoBack.value = el.scrollLeft > 1
+  canGoForward.value = el.scrollWidth - el.clientWidth - el.scrollLeft > 1
+}
+
+function scrollRail(direction: number) {
+  const el = rail.value
+  if (el) el.scrollBy({ left: direction * el.clientWidth })
+}
+
+onMounted(() => {
+  observer = new ResizeObserver(syncRail)
+  if (rail.value) observer.observe(rail.value)
+})
+onBeforeUnmount(() => observer?.disconnect())
+watch(() => props.items.length, syncRail, { flush: 'post' })
 
 function progressLabel(item: ContinueWatchingItem): string {
   const position = formatTime(item.position_sec)
@@ -27,16 +52,23 @@ function progressLabel(item: ContinueWatchingItem): string {
 <template>
   <section v-if="items.length" class="cw-section" aria-label="继续观看">
     <div class="cw-header">
-      <div class="cw-title">
-        <AppIcon name="clock" :size="16" />
-        <h2>继续观看</h2>
+      <h2>继续观看</h2>
+      <div class="cw-actions">
+        <template v-if="canGoBack || canGoForward">
+          <button class="cw-step" type="button" aria-label="上一组继续观看" :disabled="!canGoBack" @click="scrollRail(-1)">
+            <AppIcon name="chevron" :size="16" />
+          </button>
+          <button class="cw-step" type="button" aria-label="下一组继续观看" :disabled="!canGoForward" @click="scrollRail(1)">
+            <AppIcon name="chevron" :size="16" />
+          </button>
+        </template>
+        <button type="button" class="cw-more" aria-label="查看全部观看中的影片" @click="emit('viewAll')">
+          查看全部 <AppIcon name="chevron" :size="13" />
+        </button>
       </div>
-      <button type="button" class="cw-more" @click="emit('viewAll')">
-        查看观看中 <AppIcon name="chevron" :size="13" />
-      </button>
     </div>
 
-    <div class="cw-rail">
+    <div ref="rail" class="cw-rail" @scroll.passive="syncRail">
       <article v-for="item in items" :key="item.id" class="cw-card" :data-continue-id="item.id">
         <router-link
           :to="{ path: `/media/${item.id}`, query: { autoplay: '1' } }"
@@ -46,7 +78,8 @@ function progressLabel(item: ContinueWatchingItem): string {
           <div class="cw-poster">
             <FallbackImage
               class="cw-img"
-              :urls="mediaImageCandidates(item)"
+              card
+              :urls="cardImageCandidates(item)"
               :alt="item.title || item.number || item.filename"
             >
               <CoverPlaceholder
@@ -87,39 +120,52 @@ function progressLabel(item: ContinueWatchingItem): string {
 
 <style scoped>
 .cw-section {
-  margin-bottom: 18px;
+  container-type: inline-size;
+  margin-bottom: 32px;
 }
 .cw-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 8px;
 }
-.cw-title {
+.cw-header h2 {
+  margin: 0;
+  font-size: clamp(20px, 1.65vw, 27px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.cw-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--text);
 }
-.cw-title h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
+.cw-step,
 .cw-more {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
   cursor: pointer;
   padding: 4px 6px;
   border-radius: 6px;
   min-height: 44px;
 }
+.cw-step {
+  width: 44px;
+}
+.cw-step:first-child .app-icon {
+  transform: rotate(180deg);
+}
+.cw-step:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.cw-step:hover:not(:disabled),
 .cw-more:hover {
   color: var(--accent);
   background: var(--accent-soft);
@@ -127,12 +173,17 @@ function progressLabel(item: ContinueWatchingItem): string {
 .cw-rail {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: min(298px, 86%);
+  grid-auto-columns: min(262px, 88%);
   gap: 10px;
   overflow-x: auto;
-  padding-bottom: 6px;
-  scrollbar-width: thin;
-  scroll-snap-type: inline proximity;
+  padding-block: 1px;
+  scrollbar-width: none;
+  scroll-snap-type: inline mandatory;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cw-rail {
+    scroll-behavior: smooth;
+  }
 }
 .cw-card {
   display: grid;
@@ -156,9 +207,9 @@ function progressLabel(item: ContinueWatchingItem): string {
 .cw-link {
   display: grid;
   align-items: center;
-  grid-template-columns: 102px minmax(0, 1fr);
+  grid-template-columns: min(84px, 42%) minmax(0, 1fr);
   padding: 6px;
-  gap: 10px;
+  gap: 8px;
   border-radius: var(--radius-md);
 }
 .cw-link:focus-visible {
@@ -195,8 +246,8 @@ function progressLabel(item: ContinueWatchingItem): string {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: white;
+  color: #161619;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   transition: transform var(--dur-2) var(--ease-out);
 }
@@ -222,14 +273,14 @@ function progressLabel(item: ContinueWatchingItem): string {
 }
 .cw-progress-fill {
   height: 100%;
-  background: var(--accent);
+  background: white;
 }
 .cw-meta {
   min-width: 0;
   overflow: hidden;
 }
 .cw-name {
-  margin: 0;
+  margin: 0 0 3px;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
@@ -260,33 +311,171 @@ function progressLabel(item: ContinueWatchingItem): string {
   background: var(--panel-hover);
   color: var(--text);
 }
-@media (hover: none) {
+.cw-play-badge .app-icon {
+  fill: currentColor;
+}
+@media (min-height: 481px) and (min-width: 641px), (min-height: 730px) {
+  .cw-rail {
+    gap: 16px;
+    grid-auto-columns: min(245px, 65%);
+  }
+  @container (min-width: 450px) {
+    .cw-rail { grid-auto-columns: calc((100% - 16px) / 2); }
+  }
+  @container (min-width: 660px) {
+    .cw-rail { grid-auto-columns: calc((100% - 32px) / 3); }
+  }
+  @container (min-width: 940px) {
+    .cw-rail { grid-auto-columns: calc((100% - 48px) / 4); }
+  }
+  @container (min-width: 1170px) {
+    .cw-rail { grid-auto-columns: calc((100% - 64px) / 5); }
+  }
+  @container (min-width: 1510px) {
+    .cw-rail { grid-auto-columns: calc((100% - 80px) / 6); }
+  }
+  .cw-card,
+  .cw-card:hover {
+    display: block;
+    position: relative;
+    min-width: 0;
+    border: none;
+    box-shadow: none;
+    background: none;
+    transform: none;
+  }
+  .cw-card .cw-link {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    position: relative;
+    padding: 0;
+  }
+  .cw-meta {
+    display: contents;
+  }
+  .cw-poster {
+    grid-area: 1 / 1;
+    border: none;
+    border-radius: var(--radius-card);
+    box-shadow: var(--poster-ring);
+  }
+  .cw-poster::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(transparent 50%, rgb(0 0 0 / 66%));
+    box-shadow: var(--poster-ring);
+    border-radius: inherit;
+  }
+  .cw-play-badge {
+    z-index: 1;
+    bottom: 23px;
+    left: 14px;
+    width: 28px;
+    height: 28px;
+    background: rgb(255 255 255 / 94%);
+  }
+  .cw-progress-track {
+    z-index: 1;
+    left: 14px;
+    right: 14px;
+    bottom: 12px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: rgb(255 255 255 / 38%);
+  }
+  .cw-time {
+    grid-area: 1 / 1;
+    position: relative;
+    align-self: end;
+    margin: 0 10px 27px 50px;
+    color: white;
+    font-family: var(--font-body);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    text-shadow: 0 1px 4px #000;
+  }
+  .cw-name {
+    margin: 0;
+    padding: 9px 1px 0;
+    line-height: 22px;
+    font-size: 15px;
+  }
+  .cw-card:hover .cw-name {
+    color: var(--accent);
+  }
+  .cw-dismiss {
+    position: absolute;
+    top: 0;
+    right: 0;
+    color: white;
+  }
+  .cw-dismiss .app-icon {
+    box-sizing: content-box;
+    padding: 6px;
+    background: rgb(0 0 0 / 52%);
+    border-radius: 50%;
+    backdrop-filter: blur(12px);
+  }
+  .cw-dismiss:hover {
+    background: transparent;
+    color: white;
+  }
+}
+@media (hover: none), (any-pointer: coarse) {
   .cw-dismiss {
     opacity: 1;
   }
 }
 @media (max-width: 640px) {
   .cw-section {
-    margin-bottom: 10px;
+    margin-bottom: 14px;
   }
-  .cw-rail {
-    grid-auto-columns: min(262px, 88%);
+  .cw-header {
+    margin-bottom: 3px;
+  }
+  .cw-header h2 {
+    font-size: 18px;
   }
   .cw-link {
     grid-template-columns: 80px minmax(0, 1fr);
     padding: 5px;
-    gap: 8px;
   }
   .cw-dismiss {
     opacity: 1;
   }
 }
-@media (max-width: 640px) and (max-height: 620px) {
-  .cw-section {
-    margin-bottom: 6px;
-  }
+@media (max-width: 640px) and (max-height: 620px), (max-height: 480px) {
   .cw-link {
     grid-template-columns: 54px minmax(0, 1fr);
+  }
+}
+@media (max-width: 520px) and (hover: none) {
+  .cw-step {
+    display: none;
+  }
+}
+@media (min-width: 520px) and (max-width: 999px) and (max-height: 480px) {
+  .cw-section {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .cw-header {
+    display: contents;
+  }
+  .cw-actions {
+    grid-area: 1 / 3;
+  }
+  .cw-rail {
+    grid-area: 1 / 2;
+    grid-auto-columns: 100%;
+  }
+  @container (min-width: 740px) {
+    .cw-rail { grid-auto-columns: calc((100% - 10px) / 2); }
   }
 }
 </style>

@@ -112,11 +112,18 @@ def _owned_sidecars(media_path: Path, entries: list[Path]) -> list[tuple[Path, i
     return owned
 
 
+def _sidecar_candidates(media_path: Path) -> list[Path]:
+    # Only matching prefixes can own a track. Keep competing video names for _media_stems.
+    prefix = media_path.stem.casefold()
+    with os.scandir(media_path.parent) as entries:
+        return [Path(entry.path) for entry in entries if entry.name.casefold().startswith(prefix)]
+
+
 def discover_sidecar_subtitles(media_path: Path) -> list[Path]:
     """List sidecars that belong to this file among all sibling media files."""
     try:
         media_path = media_path.resolve()
-        owned = _owned_sidecars(media_path, list(media_path.parent.iterdir()))
+        owned = _owned_sidecars(media_path, _sidecar_candidates(media_path))
     except (OSError, RuntimeError):
         return []
     return sorted((path for path, _ in owned), key=lambda path: (path.name.casefold(), path.name))
@@ -214,7 +221,7 @@ def resolve_sidecar_file(media_path: Path, filename: str) -> Path:
 
     path = media_path.with_name(base)
     try:
-        stems = _media_stems(media_path, list(media_path.parent.iterdir()))
+        stems = _media_stems(media_path, _sidecar_candidates(media_path))
         if _owned_prefix(media_path, path, stems) is not None:
             candidate = _resolved_subtitle(path)
             if candidate is not None:

@@ -22,6 +22,7 @@ DEFAULT_ACTOR_SORT = "media_count_desc"
 VALID_ACTOR_SORTS = frozenset(
     {
         "media_count_desc",
+        "media_count_asc",
         "debut_asc",
         "debut_desc",
     }
@@ -78,6 +79,8 @@ def actor_order_by(
     `debut_col` is typically MIN(MediaItem.release_date) per actor (library first work).
     """
     key = normalize_actor_sort(sort)
+    if key == "media_count_asc":
+        return [media_count_col.asc(), Actor.name.asc(), Actor.id.asc()]
     if key == "debut_asc":
         return [
             _nulls_last_key(debut_col),

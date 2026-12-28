@@ -22,18 +22,18 @@ curl -fsSL -o docker-compose.yml \
 curl -fsSL -o .env.example \
   https://raw.githubusercontent.com/<owner>/<repo>/main/.env.example
 cp .env.example .env
-# 编辑：TV_IMAGE、METATUBE_*
+# 设置 TV_IMAGE 和 ADMIN_PASSWORD
 ```
 
-`.env` 最少：
+首次部署填写以下两项。请把占位密码替换为随机长密码，留空会关闭登录验证。
 
 ```env
 TV_IMAGE=ghcr.io/<owner>/<repo>:latest
-METATUBE_BASE_URL=https://openai-proxy.caowxj.eu.org
-METATUBE_TOKEN=***
-HOST_PORT=8000
-CORS_ORIGINS=*
+ADMIN_PASSWORD=请替换为随机长密码
 ```
+
+需要更改默认端口或挂载目录时再填写 `HOST_PORT`、`MEDIA_DIR`、`DATA_DIR`。启动后登录网页，在 **设置** 中配置刮削凭证、翻译、图片、扫描和运行参数。网页修改的字段保存在数据卷的数据库中，优先于对应环境变量。请持久化数据卷，以保留配置和自动生成的签名密钥。
+
 
 ```bash
 # 私有包
@@ -86,12 +86,8 @@ sudo ln -sf /etc/nginx/sites-available/tv /etc/nginx/sites-enabled/tv
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-环境变量建议生产开启登录：
+生产环境请确保已设置 `ADMIN_PASSWORD` 并开启登录验证。如需自行管理签名密钥，可在部署时指定 `JWT_SECRET`。
 
-```env
-ADMIN_PASSWORD=***
-JWT_SECRET=***至少32字节随机串***
-```
 
 ## 不要做的事
 

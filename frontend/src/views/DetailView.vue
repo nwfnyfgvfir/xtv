@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import VideoPlayer from '@/components/VideoPlayer.vue'
 import CoverPlaceholder from '@/components/CoverPlaceholder.vue'
-import FallbackImage from '@/components/FallbackImage.vue'
-import MediaEditDialog from '@/components/MediaEditDialog.vue'
+import ActorPortrait from '@/components/ActorPortrait.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import MenuIcon from '@/components/MenuIcon.vue'
 import { isActiveTask, useTasks } from '@/composables/useTasks'
 import ExternalPlayersBar from '@/components/ExternalPlayersBar.vue'
 import {
@@ -27,15 +26,35 @@ import type { MediaDetail, PlayInfo, ScrapeSource, Settings } from '@/api/types'
 import { normalizeScrapeSource, scrapeSources } from '@/utils/scrapeSources'
 import { getErrorMessage } from '@/utils/errors'
 import { formatFileSize, formatTime } from '@/utils/format'
-import { monogramChar, monogramStyle } from '@/utils/monogram'
 import { useCoverImage } from '@/composables/useCoverImage'
 import { mediaImageCandidates } from '@/utils/imageCandidates'
 import { showUndoMessage } from '@/utils/undoMessage'
 
 const props = defineProps<{ id: string }>()
+const MediaEditDialog = defineAsyncComponent(() => import('@/components/MediaEditDialog.vue'))
+const playerComponent = shallowRef<typeof import('@/components/VideoPlayer.vue').default>()
 const route = useRoute()
 const router = useRouter()
 const item = ref<MediaDetail | null>(null)
+const displayTitle = computed(() => item.value?.title || item.value?.filename)
+const titleElement = ref<HTMLElement>()
+const titleExpanded = ref(false)
+const titleClipped = ref(false)
+
+watch([titleElement, displayTitle, () => props.id], ([el], _, onCleanup) => {
+  titleExpanded.value = false
+  titleClipped.value = false
+  if (!el) return
+  const observer = new ResizeObserver(() => {
+    if (titleExpanded.value) return
+    // CJK glyphs may extend a few pixels below the line box without wrapping.
+    const lineHeight = parseFloat(getComputedStyle(el).lineHeight)
+    titleClipped.value = el.scrollHeight > el.clientHeight + lineHeight / 2
+  })
+  observer.observe(el)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
 const play = ref<PlayInfo | null>(null)
 const loading = ref(false)
 const playing = ref(false)
@@ -43,15 +62,29 @@ const coverPreviewVisible = ref(false)
 const editVisible = ref(false)
 const favLoading = ref(false)
 const playLoading = ref(false)
+const playFailed = ref(false)
 const resettingProgress = ref(false)
 const position = computed(() => item.value?.progress?.position_sec ?? 0)
 const playLabel = computed(() => {
   if (playLoading.value) return '准备中…'
   if (playing.value) return '回到播放器'
+  if (playFailed.value) return '重试播放'
   return position.value >= 5 ? `从 ${formatTime(position.value)} 继续` : '立即播放'
 })
 let detailRequest = 0
-let playRequest: AbortController | undefined
+let playController = new AbortController()
+let pendingSource: Promise<PlayInfo> | undefined
+
+// Autoplay and external-player prefetch can start in the same render. Only
+// share in-flight work: a later play must still get a fresh signed URL.
+function resolvePlayInfo() {
+  const { signal } = playController
+  pendingSource ??= playMedia(Number(props.id), signal).finally(() => {
+    if (!signal.aborted) pendingSource = undefined
+  })
+  return pendingSource
+}
+
 const { tasks, acceptTask, panelOpen } = useTasks()
 const scrapeSubmitting = ref(false)
 const currentTask = computed(() =>
@@ -104,7 +137,7 @@ const providerLabels = ref<Record<string, string>>({})
 const providerLabelsBySource = ref<Partial<Record<ScrapeSource, Record<string, string>>>>({})
 const mediaProviderLabel = computed(() => {
   const provider = item.value?.provider
-  if (!provider) return '尚未刮削'
+  if (!provider) return item.value?.scraped_at ? '未记录来源' : '尚未刮削'
   if (provider.includes(':') && !provider.startsWith('stash:')) {
     return `已移除来源 · ${provider.slice(provider.indexOf(':') + 1)}`
   }
@@ -171,7 +204,11 @@ function filterByTag(tagName: string) {
 async function load() {
   const request = ++detailRequest
   const id = Number(props.id)
-  playRequest?.abort()
+  playController.abort()
+  playController = new AbortController()
+  pendingSource = undefined
+  playLoading.value = false
+  playFailed.value = false
   loading.value = true
   coverPreviewVisible.value = false
   resetCover()
@@ -196,6 +233,11 @@ async function load() {
 }
 
 let providersRequest = 0
+function onProviderSectionToggle(event: Event) {
+  // Settings may require a remote provider lookup. Only these disclosures use it.
+  if ((event.currentTarget as HTMLDetailsElement).open && !providersRequest) void loadProviders()
+}
+
 async function loadProviders() {
   const request = ++providersRequest
   providersLoading.value = true
@@ -261,26 +303,29 @@ async function onPlay() {
     showPlayer()
     return
   }
-  playRequest?.abort()
-  const controller = new AbortController()
-  playRequest = controller
-  const { signal } = controller
+  if (playLoading.value) return
+  const { signal } = playController
   const id = Number(props.id)
   playLoading.value = true
+  playFailed.value = false
   try {
-    const source = await playMedia(id, signal)
+    const [source, player] = await Promise.all([
+      resolvePlayInfo(),
+      import('@/components/VideoPlayer.vue'),
+    ])
     if (signal.aborted || Number(props.id) !== id) return
+    playerComponent.value = player.default
     play.value = source
     playing.value = true
     await nextTick()
     if (!signal.aborted) showPlayer()
   } catch (e: unknown) {
-    if (!signal.aborted) ElMessage.error(getErrorMessage(e, '获取播放地址失败'))
-  } finally {
-    if (playRequest === controller) {
-      playRequest = undefined
-      playLoading.value = false
+    if (!signal.aborted) {
+      playFailed.value = true
+      ElMessage.error(getErrorMessage(e, '获取播放地址失败，请重试'))
     }
+  } finally {
+    if (!signal.aborted) playLoading.value = false
   }
 }
 
@@ -459,35 +504,25 @@ function goBack() {
   router.replace({ path: '/' })
 }
 
-onMounted(() => {
-  void load()
-  void loadProviders()
-})
+onMounted(load)
 onBeforeUnmount(() => {
   detailRequest++
-  playRequest?.abort()
+  playController.abort()
 })
 watch(() => props.id, load)
 </script>
 
 <template>
-  <div class="page detail-page">
-    <div class="top-actions">
-      <button type="button" class="back-btn" @click="goBack">
-        <AppIcon name="back" :size="17" />返回上一页
-      </button>
-      <span v-if="item" class="detail-state"
-        ><span :class="{ ready: !!item.scraped_at }" />{{
-          item.scraped_at ? '已刮削' : '待补全信息'
-        }}</span
-      >
-    </div>
+  <div class="detail-page">
     <div v-if="loading && !item" class="detail-loading" role="status">
       <div class="loading-block" />
       <p>正在载入影片信息…</p>
     </div>
     <template v-else-if="item">
-      <section class="detail" aria-label="影片信息与播放">
+      <section class="detail cinema-stage" aria-label="影片信息与播放">
+        <button type="button" class="back-btn" aria-label="返回上一页" title="返回上一页" @click="goBack">
+          <AppIcon name="back" :size="21" />
+        </button>
         <div class="cover-wrap">
           <button
             v-if="showImage"
@@ -505,82 +540,83 @@ watch(() => props.id, load)
             :title="item.title"
             :filename="item.filename"
           />
-          <span v-if="isChineseSub" class="sub-badge">中文字幕</span>
           <button v-if="coverFailed" type="button" class="cover-retry" @click="resetCover">
             <AppIcon name="refresh" :size="16" />图片加载失败，重试
           </button>
         </div>
         <div class="hero-info">
-          <div class="media-kicker">
-            <AppIcon name="film" :size="15" /><span class="number">{{
-              item.number || '未知番号'
-            }}</span
-            ><span class="media-type">{{
-              item.source_type === 'local' ? '本地视频' : 'STRM 直链'
-            }}</span>
+          <p v-if="item.number && item.number !== displayTitle" class="number">{{ item.number }}</p>
+          <div class="title-row">
+            <h1 id="media-title" ref="titleElement" class="detail-title" :class="{ expanded: titleExpanded }">
+              {{ displayTitle }}
+            </h1>
+            <button
+              v-if="titleClipped"
+              class="title-toggle"
+              type="button"
+              aria-controls="media-title"
+              :aria-expanded="titleExpanded"
+              :aria-label="titleExpanded ? '收起片名' : '展开完整片名'"
+              @click="titleExpanded = !titleExpanded"
+            >
+              <AppIcon name="down" :size="18" />
+            </button>
           </div>
-          <h1 class="detail-title">{{ item.title || item.filename }}</h1>
           <div class="meta-line">
             <span v-if="item.score != null" class="rating"
               ><AppIcon name="star" :size="14" />{{ item.score.toFixed(1) }}</span
             >
-            <span v-if="item.release_date">{{ item.release_date }}</span>
-            <span v-if="item.runtime"
-              ><AppIcon name="clock" :size="13" />{{ item.runtime }} 分钟</span
-            >
-            <button
-              v-if="item.studio"
-              type="button"
-              class="studio-link"
-              title="查看该片商全部影片"
-              @click="filterByStudio(item.studio)"
-            >
-              {{ item.studio }}
-            </button>
+            <span v-if="item.release_date">{{ item.release_date.slice(0, 4) }}</span>
+            <span v-if="item.runtime">{{ item.runtime }} 分钟</span>
+            <span v-if="isChineseSub" class="sub-badge">中文字幕</span>
           </div>
           <div class="primary-actions">
             <button type="button" class="btn-play" :disabled="playLoading || resettingProgress" @click="onPlay">
               <span v-if="playLoading" class="btn-spin" aria-hidden="true" />
-              <AppIcon v-else name="play" :size="18" />
+              <AppIcon v-else name="play" :size="20" />
               <span>{{ playLabel }}</span>
             </button>
             <button
               type="button"
               class="btn-fav"
+              :aria-label="item.favorited ? '已收藏' : '收藏影片'"
+              :title="item.favorited ? '取消收藏' : '收藏影片'"
               :class="{ on: item.favorited }"
               :disabled="favLoading"
               :aria-pressed="item.favorited"
               @click="onToggleFav"
             >
               <span v-if="favLoading" class="btn-spin" aria-hidden="true" />
-              <AppIcon v-else name="heart" :size="18" />
-              <span>{{ item.favorited ? '已收藏' : '收藏影片' }}</span>
+              <AppIcon v-else name="heart" :size="21" />
             </button>
+            <ExternalPlayersBar
+              :key="item.id"
+              :resolve-play="resolvePlayInfo"
+              :name="item.filename || item.number || item.title || 'video'"
+              :play="play"
+            />
           </div>
-          <ExternalPlayersBar
-            :media-id="item.id"
-            :name="item.filename || item.number || item.title || 'video'"
-            :play="play"
-            @play-resolved="play = $event"
-          />
         </div>
       </section>
 
-      <section v-if="playing && play" ref="playerWrap" class="player-wrap" aria-label="视频播放器">
+      <section v-if="playing && play" ref="playerWrap" class="page player-wrap" aria-label="视频播放器">
         <div class="section-heading">
           <h2>正在播放</h2>
           <span>{{ play.kind === 'local' ? '本地播放' : '直链播放' }}</span>
         </div>
-        <VideoPlayer
+        <component
+          :is="playerComponent"
           :key="item.id"
           :media-id="item.id"
           :src="play.play_url"
-          :subtitles="play.subtitles || []"
+          :resume-position="position"
+          :resolve-play="resolvePlayInfo"
+          :subtitles="play.subtitles"
           :autoplay="true"
         />
       </section>
 
-      <div class="detail-content">
+      <div class="page detail-content">
         <div class="editorial">
           <section v-if="item.plot" class="content-section">
             <h2>剧情简介</h2>
@@ -599,22 +635,16 @@ watch(() => props.id, load)
                 class="actor"
                 @click="router.push(`/actors/${actor.id}`)"
               >
-                <FallbackImage
-                  :urls="[actor.image_url, actor.image_local_url]"
-                  :alt="actor.name"
-                >
-                <span class="a-mono" :style="monogramStyle(actor.name)">{{
-                  monogramChar({ title: actor.name })
-                }}</span>
-                </FallbackImage>
+                <ActorPortrait :actor="actor" />
                 <span>{{ actor.name }}</span>
               </button>
             </div>
           </section>
-          <p v-if="!item.plot && !item.actors?.length" class="no-details">暂无剧情和演员信息。</p>
-          <section v-if="tags.length" class="content-section detail-tags" aria-label="影片标签">
-            <h2>标签</h2>
+          <section v-if="tags.length || item.studio" class="content-section detail-tags" aria-label="影片标签">
             <div class="tags">
+              <button v-if="item.studio" type="button" class="tag studio-link" title="查看该片商全部影片" @click="filterByStudio(item.studio)">
+                <AppIcon name="film" :size="16" />{{ item.studio }}
+              </button>
               <button
                 v-for="tag in tags"
                 :key="tag"
@@ -631,128 +661,107 @@ watch(() => props.id, load)
         </div>
 
         <aside class="file-panel" aria-label="文件信息与管理">
-          <h2>媒体信息</h2>
-          <dl class="file-facts">
-            <div>
-              <dt>刮削来源</dt>
-              <dd>{{ mediaProviderLabel }}</dd>
-            </div>
-            <div>
-              <dt>文件格式</dt>
-              <dd>
-                {{ item.filename.split('.').pop()?.toUpperCase() || '—' }}
-              </dd>
-            </div>
-            <div v-if="isLocal && fileSizeLabel">
-              <dt>文件大小</dt>
-              <dd>{{ fileSizeLabel }}</dd>
-            </div>
-          </dl>
-          <div class="file-path">
-            <span>文件路径</span>
-            <p>{{ item.path }}</p>
-          </div>
+          <details class="file-info" @toggle="onProviderSectionToggle">
+            <summary>
+              <MenuIcon name="folder" /><span>文件信息</span>
+              <small>{{ item.filename.split('.').pop()?.toUpperCase() }}{{ isLocal && fileSizeLabel ? ' · ' + fileSizeLabel : '' }}</small>
+              <AppIcon name="down" class="disclosure-arrow" :size="16" />
+            </summary>
+            <dl class="file-facts">
+              <div><dt>视频来源</dt><dd>{{ isLocal ? '本地视频' : 'STRM 直链' }}</dd></div>
+              <div v-if="item.release_date"><dt>发行日期</dt><dd>{{ item.release_date }}</dd></div>
+              <div><dt>刮削来源</dt><dd>{{ mediaProviderLabel }}</dd></div>
+              <div><dt>文件路径</dt><dd class="file-path">{{ item.path }}</dd></div>
+            </dl>
+          </details>
           <details class="maintenance">
             <summary>
-              <AppIcon name="settings" :size="17" /><span
-                >管理与刮削</span
-              ><AppIcon name="down" class="disclosure-arrow" :size="16" />
+              <MenuIcon name="settings" /><span>管理与刮削</span>
+              <small>{{ item.scraped_at ? '已刮削' : '待补全信息' }}</small>
+              <AppIcon name="down" class="disclosure-arrow" :size="16" />
             </summary>
-            <div class="maintenance-content">
-              <div class="record-actions">
-                <el-button @click="editVisible = true">
-                  <AppIcon name="edit" :size="16" />编辑信息
-                </el-button>
-                <el-button
-                  v-if="position > 0 || playing"
-                  :loading="resettingProgress"
-                  :disabled="playLoading"
-                  @click="onResetProgress"
-                >清除观看记录</el-button>
-              </div>
-              <div class="scrape-row">
-                <div class="management-field">
-                  <span>刮削后端</span>
-                  <el-select
-                    v-model="scrapeSource"
-                    aria-label="刮削后端"
-                    :disabled="scrapeLoading || !scrapeSettings"
-                    @change="onScrapeSourceChange"
-                  >
-                    <el-option label="跟随全局后端顺序" :value="FOLLOW_GLOBAL_BACKENDS" />
-                    <el-option
-                      v-for="source in sourceOptions"
-                      :key="source.value"
-                      :label="source.label"
-                      :value="source.value"
-                    />
-                  </el-select>
-                  <span class="field-hint muted">{{ followsGlobalBackends ? globalBackendHint : '仅用于本次重新刮削，只尝试所选后端。' }}</span>
+            <div class="management-menu">
+              <button type="button" @click="editVisible = true"><MenuIcon name="edit" subtle />编辑信息</button>
+              <button type="button" v-if="position > 0 || playing" :disabled="playLoading || resettingProgress" @click="onResetProgress">
+                <MenuIcon name="clock" subtle />清除观看记录
+              </button>
+              <button type="button" :disabled="!canTranslate || scrapeLoading || translateLoading" @click="onTranslate">
+                <MenuIcon name="translate" subtle />{{ translateLoading ? '翻译中…' : '翻译' }}
+              </button>
+              <details class="scrape-options" @toggle="onProviderSectionToggle">
+                <summary>
+                  <MenuIcon name="refresh" subtle />重新刮削
+                  <small>{{ scrapeLoading ? '正在刮削' : followsGlobalBackends ? '跟随全局' : scrapeSources[selectedBackend].label }}</small>
+                  <AppIcon name="down" class="disclosure-arrow" :size="15" />
+                </summary>
+                <div class="scrape-row">
+                  <div class="management-field">
+                    <span>刮削后端</span>
+                    <el-select
+                      v-model="scrapeSource"
+                      aria-label="刮削后端"
+                      :disabled="scrapeLoading || !scrapeSettings"
+                      @change="onScrapeSourceChange"
+                    >
+                      <el-option label="跟随全局后端顺序" :value="FOLLOW_GLOBAL_BACKENDS" />
+                      <el-option
+                        v-for="source in sourceOptions"
+                        :key="source.value"
+                        :label="source.label"
+                        :value="source.value"
+                      />
+                    </el-select>
+                    <span class="field-hint muted">{{ followsGlobalBackends ? globalBackendHint : '仅用于本次重新刮削，只尝试所选后端。' }}</span>
+                  </div>
+                  <div v-if="!followsGlobalBackends" class="management-field">
+                    <span>刮削器</span
+                    ><el-select
+                      v-model="scrapeProvider"
+                      clearable
+                      filterable
+                      allow-create
+                      default-first-option
+                      placeholder="自动选择"
+                      aria-label="刮削器"
+                      :loading="providersLoading"
+                      :disabled="scrapeLoading || providersLoading || !scrapeSettings"
+                      ><el-option label="按该后端的优先级" :value="FOLLOW_SOURCE_PRIORITY" />
+                      <el-option label="自动（该后端全部适用刮削器）" value="" /><el-option
+                        v-for="provider in providers"
+                        :key="provider"
+                        :label="providerLabels[provider] || provider"
+                        :value="provider"
+                    /></el-select>
+                    <span class="field-hint muted">{{ sourceModeHint }}</span>
+                  </div>
+                  <div v-if="providersError && (!followsGlobalBackends || !scrapeSettings)" class="provider-feedback" role="status">
+                    <span>{{ providersError }}</span>
+                    <el-button link :loading="providersLoading" @click="loadProviders">重试</el-button>
+                  </div>
+                  <label v-if="supportsSourceUrl" class="management-field"
+                    >来源 URL<el-input
+                      v-model="scrapeUrl"
+                      clearable
+                      maxlength="2048"
+                      :placeholder="sourceUrlPlaceholder"
+                      aria-label="刮削来源 URL"
+                      :disabled="scrapeLoading"
+                  /></label>
+                  <div class="management-field">
+                    <span>查询文件名</span><code class="source-filename">{{ item.filename }}</code>
+                    <span class="field-hint muted">按文件名查询，忽略扩展名。Stash 还会忽略末尾的 C/CH 字幕后缀，原文件名和字幕标记保持不变。</span>
+                  </div>
+                  <el-button type="primary" :loading="scrapeLoading" :disabled="!canRescrape || translateLoading" @click="onRescrape">
+                    开始刮削
+                  </el-button>
                 </div>
-                <div v-if="!followsGlobalBackends" class="management-field">
-                  <span>刮削器</span
-                  ><el-select
-                    v-model="scrapeProvider"
-                    clearable
-                    filterable
-                    allow-create
-                    default-first-option
-                    placeholder="自动选择"
-                    aria-label="刮削器"
-                    :loading="providersLoading"
-                    :disabled="scrapeLoading || providersLoading || !scrapeSettings"
-                    ><el-option label="按该后端的优先级" :value="FOLLOW_SOURCE_PRIORITY" />
-                    <el-option label="自动（该后端全部适用刮削器）" value="" /><el-option
-                      v-for="provider in providers"
-                      :key="provider"
-                      :label="providerLabels[provider] || provider"
-                      :value="provider"
-                  /></el-select>
-                  <span class="field-hint muted">{{ sourceModeHint }}</span>
-                </div>
-                <div v-if="providersError && (!followsGlobalBackends || !scrapeSettings)" class="provider-feedback" role="status">
-                  <span>{{ providersError }}</span>
-                  <el-button link :loading="providersLoading" @click="loadProviders">重试</el-button>
-                </div>
-                <label v-if="supportsSourceUrl" class="management-field"
-                  >来源 URL<el-input
-                    v-model="scrapeUrl"
-                    clearable
-                    maxlength="2048"
-                    :placeholder="sourceUrlPlaceholder"
-                    aria-label="刮削来源 URL"
-                    :disabled="scrapeLoading"
-                /></label>
-                <div class="management-field">
-                  <span>查询文件名</span><code class="source-filename">{{ item.filename }}</code>
-                  <span class="field-hint muted">默认按原文件名去掉扩展名查询。Stash 查询会移除末尾 C/CH 字幕后缀；文件名、编号与中文字幕标记保留。</span>
-                </div>
-                <div class="maintenance-actions">
-                  <el-button
-                    :loading="scrapeLoading"
-                    :disabled="!canRescrape || translateLoading"
-                    @click="onRescrape"
-                    ><AppIcon name="refresh" :size="14" />重新刮削</el-button
-                  ><el-button
-                    :loading="translateLoading"
-                    :disabled="!canTranslate || scrapeLoading"
-                    @click="onTranslate"
-                    ><AppIcon name="translate" :size="14" />翻译</el-button
-                  >
-                </div>
-              </div>
-              <div class="file-actions">
-                <el-button :disabled="renameLoading" @click="openRename">重命名文件</el-button
-                ><el-button
-                  v-if="canDelete"
-                  type="danger"
-                  plain
-                  :loading="deleteLoading"
-                  :disabled="deleteLoading"
-                  @click="onDelete"
-                  >{{ deleteButtonLabel }}</el-button
-                >
-              </div>
+              </details>
+              <button type="button" :disabled="renameLoading" @click="openRename">
+                <MenuIcon name="folder" subtle />重命名文件
+              </button>
+              <button type="button" v-if="canDelete" class="delete-file" :disabled="deleteLoading" @click="onDelete">
+                <MenuIcon name="trash" subtle />{{ deleteButtonLabel }}
+              </button>
             </div>
           </details>
         </aside>
@@ -778,103 +787,57 @@ watch(() => props.id, load)
           ></template
         >
       </el-dialog>
-      <MediaEditDialog :key="item.id" v-model="editVisible" :media="item" @saved="onMetadataSaved" />
+      <MediaEditDialog v-if="editVisible" :key="item.id" v-model="editVisible" :media="item" @saved="onMetadataSaved" />
     </template>
     <div v-else class="detail-empty">
       <AppIcon name="film" :size="36" />
       <h2>暂时无法加载影片</h2>
       <p>可以重新尝试，或返回媒体库查看其他影片。</p>
       <el-button @click="load">重新加载</el-button>
+      <el-button @click="goBack">返回上一页</el-button>
     </div>
   </div>
 </template>
 <style scoped>
-.studio-link {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  text-underline-offset: 3px;
-}
-.studio-link:hover {
-  color: var(--accent);
-  text-decoration-color: var(--accent);
-}
-.tag-btn {
-  background: transparent;
-  cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
-}
-.tag-btn:hover {
-  color: var(--accent);
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-}
-.top-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 30px;
+.detail {
+  --art-width: min(82vw, 117svh, 1420px);
+  display: grid;
+  align-items: end;
+  min-height: max(470px, calc(var(--art-width) * 2 / 3));
+  padding-block: calc(var(--topbar-height) + 86px) clamp(46px, 7vh, 94px);
+  color: var(--text);
 }
 .back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  padding: 4px 0;
-  min-height: 32px;
-  cursor: pointer;
-  font-size: 12px;
-}
-.back-btn:hover {
-  color: var(--accent);
-}
-.detail-state {
-  display: inline-flex;
-  gap: 7px;
-  align-items: center;
-  color: var(--faint);
-  font-size: 11px;
-}
-.detail-state > span {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--faint);
-}
-.detail-state > span.ready {
-  background: var(--accent);
-}
-.detail {
   display: grid;
-  grid-template-columns: minmax(320px, 500px) minmax(0, 1fr);
-  gap: clamp(28px, 3.2vw, 48px);
-  align-items: start;
-  padding-bottom: 38px;
-  border-bottom: 1px solid var(--border-subtle);
+  place-items: center;
+  position: absolute;
+  top: calc(var(--topbar-height) + 8px);
+  left: var(--page-inset);
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid #ffffff26;
+  background: #11151c66;
+  color: white;
+  backdrop-filter: blur(14px);
+  cursor: pointer;
 }
 .cover-wrap {
-  position: relative;
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: var(--art-width);
   aspect-ratio: var(--poster-ratio);
-  border-radius: var(--radius-card);
-  overflow: hidden;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-md);
+  background: var(--panel);
 }
 .cover-wrap::after {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
-  box-shadow: var(--poster-ring);
+  background:
+    linear-gradient(to right, var(--bg), color-mix(in srgb, var(--bg) 84%, transparent) 18%, transparent 68%),
+    linear-gradient(to top, var(--bg), transparent 46%);
   pointer-events: none;
-  z-index: 2;
 }
 .cover-open,
 .cover-wrap > :deep(.cover-placeholder) {
@@ -883,6 +846,8 @@ watch(() => props.id, load)
   width: 100%;
   height: 100%;
 }
+.cover-wrap :deep(.caption) { display: none }
+.cover-open:focus-visible { outline-offset: -5px }
 .cover-open {
   padding: 0;
   border: 0;
@@ -922,177 +887,106 @@ watch(() => props.id, load)
 }
 .cover-retry {
   position: absolute;
-  bottom: 12px;
-  left: 12px;
-  right: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
+  right: var(--gutter);
+  top: calc(var(--topbar-height) + 8px);
+  z-index: 1;
   min-height: 44px;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
+  border: 0;
+  border-radius: 22px;
+  padding: 0 14px;
   color: var(--text);
+  background: var(--panel);
   cursor: pointer;
 }
-.sub-badge {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 3;
-  padding: 4px 10px;
-  background: var(--poster-sub-bg);
-  color: var(--poster-sub-fg);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border-radius: 5px;
-  font-size: 11px;
-  font-weight: 600;
+.hero-info { position: relative; width: min(46%, 620px) }
+.number {
+  font: 600 13px var(--font-mono);
+  margin: 0 0 8px;
+  letter-spacing: .08em;
+  overflow-wrap: anywhere;
 }
-.hero-info {
-  min-width: 0;
-  padding-top: 8px;
+.title-row { display: flex; align-items: center }
+.detail-title {
+  font-size: clamp(34px, 4.5vw, 76px);
+  line-height: 1.16;
+  font-weight: 700;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
-.media-kicker {
+.detail-title:not(.expanded) {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.title-toggle {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.title-toggle[aria-expanded=true] .app-icon { transform: rotate(180deg) }
+.meta-line, .rating, .tag, .section-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--accent);
-}
-.number {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-.media-type {
-  font-size: 10px;
-  color: var(--faint);
-  border: 1px solid var(--border);
-  padding: 1px 7px;
-  border-radius: 4px;
-  margin-left: 6px;
-}
-.detail-title {
-  margin: 14px 0 14px;
-  font-family: var(--font-display);
-  font-size: clamp(22px, 2.1vw, 30px);
-  font-weight: 600;
-  line-height: 1.45;
-  letter-spacing: -0.025em;
-  text-wrap: pretty;
-  overflow-wrap: anywhere;
 }
 .meta-line {
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 10px 18px;
-  margin: 0 0 22px;
-  color: var(--muted);
-  font-size: 13px;
+  margin-top: 14px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-soft);
+  gap: 8px 18px;
 }
-.meta-line > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.rating {
-  color: var(--warning);
-  font-family: var(--font-mono);
-  font-weight: 600;
-}
-.rating :deep(svg) {
-  fill: currentColor;
-}
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-.tag {
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 5px;
+.meta-line:empty { display: none }
+.rating { gap: 5px; color: var(--text); font-weight: 600 }
+.rating svg { fill: #edac32; stroke: #edac32 }
+.sub-badge {
   font-size: 11px;
-  padding: 3px 9px;
-}
-.tag.accent {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: var(--accent-line);
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid currentColor;
 }
 .primary-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 11px;
-  margin: 0 0 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  width: min(100%, 386px);
+  gap: 12px;
+  margin-top: 26px;
+  --action-size: 52px;
 }
-.btn-play,
-.btn-fav {
+.btn-play, .btn-fav, .primary-actions :deep(.ep-disclosure) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 0 26px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  font-size: 13px;
-  font-weight: 600;
+  gap: 8px;
+  padding: 0;
+  height: var(--action-size);
+  border-radius: 40px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+  backdrop-filter: blur(16px);
+  border: 0;
   cursor: pointer;
-  transition:
-    background-color var(--dur-1) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out),
-    box-shadow var(--dur-2) var(--ease-out),
-    transform var(--dur-1) var(--ease-out);
+  transition: transform var(--dur-2) var(--ease-out), background-color var(--dur-2);
 }
+.btn-fav, .primary-actions :deep(.ep-disclosure) { width: var(--action-size) }
 .btn-play {
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: 0 4px 14px var(--accent-glow);
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--bg);
+  background: var(--text);
 }
-.btn-play :deep(svg) {
-  fill: currentColor;
-  stroke-width: 1;
+.btn-play svg, .btn-fav.on svg { fill: currentColor }
+.btn-fav.on { color: var(--danger) }
+.primary-actions :deep(.ep-disclosure[aria-expanded=true]) {
+  color: var(--bg);
+  background: var(--text);
 }
-.btn-play :deep(svg),
-.btn-fav :deep(svg) {
-  flex-shrink: 0;
-}
-.btn-play:hover:not(:disabled) {
-  background: var(--accent-hover);
-  box-shadow: 0 6px 20px var(--accent-glow);
-  transform: translateY(-1px);
-}
-.btn-play:active:not(:disabled) {
-  transform: translateY(0);
-}
-.btn-fav {
-  background: transparent;
-  color: var(--text-soft);
-  border-color: var(--border-strong);
-}
-.btn-fav:hover,
-.btn-fav.on {
-  color: var(--accent);
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-}
-.btn-fav.on :deep(svg) {
-  fill: currentColor;
-}
-.btn-play:disabled,
-.btn-fav:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
+.primary-actions > button:active, .primary-actions :deep(.ep-disclosure:active) { transform: scale(.96) }
+button:disabled { opacity: .55; cursor: default }
 .btn-spin {
   width: 16px;
   height: 16px;
@@ -1106,278 +1000,140 @@ watch(() => props.id, load)
     transform: rotate(360deg);
   }
 }
-.hero-info :deep(.external-players) {
-  padding: 16px 0 0;
-  border: 0;
-  border-top: 1px solid var(--border-subtle);
-  background: transparent;
-  border-radius: 0;
-  margin: 20px 0 0;
-}
-.hero-info :deep(.ep-toolbar) {
-  gap: 8px;
-}
-.hero-info :deep(.ep-label) {
-  font-size: 11px;
-  letter-spacing: 0;
-  margin-right: auto;
-}
-.hero-info :deep(.ep-action),
-.hero-info :deep(.ep-toggle) {
-  border: 0;
-  background: transparent;
-  padding: 0 5px;
-  font-size: 10px;
-}
-.hero-info :deep(.ep-icon-btn) {
-  width: 38px;
-  height: 38px;
-  border-radius: 8px;
-}
-.hero-info :deep(.ep-icon-btn img) {
-  width: 25px;
-  height: 25px;
-}
 .detail-content {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 324px;
-  gap: 44px;
-  padding-top: 34px;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 34%);
+  gap: clamp(40px, 6vw, 110px);
+  padding-top: 18px;
   align-items: start;
 }
-.content-section + .content-section {
-  margin-top: 35px;
-}
-.content-section.detail-tags {
-  margin-top: 22px;
-}
-.content-section h2,
-.file-panel h2,
-.player-wrap h2 {
-  font-size: 15px;
-  font-weight: 600;
-  margin: 0 0 17px;
-}
-.plot {
-  font-size: 13px;
-  color: var(--muted);
-  line-height: 2;
-  white-space: pre-line;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.section-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-.section-heading > span {
-  font-size: 11px;
-  color: var(--faint);
-}
-.actor-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-}
+.editorial { display: grid; gap: 28px; min-width: 0 }
+.content-section { min-width: 0 }
+h2 { margin: 0; font-size: 21px; font-weight: 650 }
+.section-heading { gap: 10px; margin-bottom: 16px }
+.section-heading span { font-size: 13px; color: var(--muted) }
+.plot { margin: 10px 0 0; line-height: 1.85; color: var(--text-soft); overflow-wrap: anywhere; white-space: pre-line }
+.tags, .actor-list { display: flex; gap: 10px; flex-wrap: wrap }
+.actor-list { gap: 12px 18px }
 .actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  color: var(--text);
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  max-width: 100%;
+  --portrait-size: 48px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.actor > span:last-child { overflow-wrap: anywhere }
+.tag {
+  font-size: 14px;
+  min-height: 44px;
+  border-radius: 14px;
+  padding: 0 15px;
+  gap: 7px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border: 0;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.tag.accent, .tag:hover, .actor:hover { color: var(--accent) }
+.file-panel {
+  min-width: 0;
+  padding-inline: var(--group-inset);
+  border-radius: var(--group-radius);
+  background: var(--group-bg);
+}
+.file-panel summary, .management-menu > button {
+  position: relative;
   display: flex;
   align-items: center;
-  flex-direction: column;
-  gap: 9px;
-  width: 84px;
-  padding: 8px 6px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  color: var(--muted);
-  font-size: 12px;
+  gap: 12px;
+  text-align: left;
+  min-height: 66px;
+  list-style: none;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 500;
   cursor: pointer;
-  transition:
-    color var(--dur-1) var(--ease-out),
-    background-color var(--dur-1) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out);
+  transition: color .18s;
 }
-.actor img,
-.a-mono {
-  width: 66px;
-  height: 66px;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--panel-hover);
-  border: 1px solid var(--border-subtle);
-  transition:
-    transform var(--dur-2) var(--ease-out),
-    border-color var(--dur-2) var(--ease-out),
-    box-shadow var(--dur-2) var(--ease-out);
+.file-panel summary > span { flex: none }
+.file-panel > details + details > summary::before,
+.management-menu > button::before,
+.scrape-options > summary::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 48px;
+  height: 1px;
+  background: var(--border-subtle);
 }
-.a-mono {
-  display: grid;
-  place-items: center;
-  color: var(--text-soft);
-  font-family: var(--font-display);
-  font-size: 24px;
-}
-.actor:hover {
-  color: var(--accent);
-  background: var(--panel-hover);
-  border-color: var(--border-subtle);
-}
-.actor:hover img,
-.actor:hover .a-mono {
-  transform: translateY(-2px);
-  border-color: var(--accent-line);
-  box-shadow: var(--shadow-sm);
-}
-.actor > span:last-child {
-  display: block;
-  width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file-panel {
-  position: sticky;
-  top: 96px;
-  padding: 22px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  min-width: 0;
-}
-.file-panel h2 {
+.file-panel > details[open] + details > summary::before { left: 0 }
+.file-panel summary::-webkit-details-marker { display: none }
+.file-panel small {
+  margin-left: auto;
   font-size: 13px;
-  margin-bottom: 20px;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
+.disclosure-arrow { color: var(--faint); transform: rotate(-90deg); transition: transform .22s }
+details[open] > summary .disclosure-arrow { transform: none }
 .file-facts {
-  display: grid;
-  gap: 13px;
   margin: 0;
-  font-size: 11px;
+  padding-block: 2px 18px;
+  color: var(--muted);
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
 }
 .file-facts > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 15px;
-}
-.file-facts dt,
-.file-path > span {
-  color: var(--faint);
-  flex-shrink: 0;
-}
-.file-facts dd {
-  margin: 0;
-  color: var(--text-soft);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-.file-path {
-  margin-top: 18px;
-  font-size: 11px;
-}
-.file-path p {
-  font-size: 10px;
-  font-family: var(--font-mono);
-  line-height: 1.8;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-  margin: 5px 0 0;
-}
-.maintenance {
-  border-top: 1px solid var(--border);
-  margin-top: 21px;
-  padding-top: 18px;
-}
-.maintenance summary {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  list-style: none;
-  cursor: pointer;
-  color: var(--text-soft);
-  font-size: 12px;
-  min-height: 44px;
-}
-.maintenance summary::-webkit-details-marker {
-  display: none;
-}
-.disclosure-arrow {
-  margin-left: auto;
-  color: var(--faint);
-  transition: transform var(--dur-2);
-}
-.maintenance[open] .disclosure-arrow {
-  transform: rotate(180deg);
-}
-.maintenance-content {
-  padding-top: 12px;
-}
-.record-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-bottom: 16px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.scrape-row {
   display: grid;
-  gap: 14px;
+  grid-template-columns: 72px minmax(0, 1fr);
 }
-.management-field {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 11px;
-}
-.scrape-row :deep(.el-select),
-.scrape-row :deep(.el-input) {
+.file-facts dd { margin: 0; color: var(--text-soft); overflow-wrap: anywhere; text-align: right }
+.file-path { user-select: all; font: 12px/1.65 var(--font-mono) }
+.management-menu { padding-bottom: 4px }
+.management-menu > button, .scrape-options summary {
   width: 100%;
+  padding: 0;
+  min-height: 56px;
+  background: transparent;
+  border: none;
+  color: var(--text-soft);
+  font-size: 15px;
+  font-weight: 450;
 }
-.scrape-row :deep(.el-switch__label) {
-  font-size: 11px;
+.management-menu .delete-file { color: var(--danger) }
+.management-menu > button:disabled { opacity: .5; cursor: not-allowed }
+@media (hover: hover) {
+  .management-menu > button:enabled:not(.delete-file):hover, .file-panel summary:hover { color: var(--accent) }
+  .management-menu .delete-file:hover { text-decoration: underline; text-underline-offset: 4px }
 }
-.maintenance-actions,
-.file-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.maintenance-actions > .el-button,
-.file-actions > .el-button {
-  flex: 1;
-  padding-left: 10px;
-  padding-right: 10px;
-  font-size: 11px;
-}
-.file-actions {
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 16px;
-  margin-top: 20px;
-}
-.player-wrap {
-  margin: 32px 0 8px;
-  padding: 22px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+.file-panel summary:active, .management-menu > button:enabled:active { opacity: .7 }
+.scrape-row, .management-field { display: grid; gap: 8px; min-width: 0 }
+.scrape-row { padding: 6px 0 20px; gap: 16px }
+.management-field { font-size: 14px }
+.field-hint { font-size: 12px; color: var(--muted); line-height: 1.6 }
+.scrape-row :deep(.el-select__wrapper), .scrape-row :deep(.el-input__wrapper), .scrape-row .el-button {
+  min-height: 44px;
   border-radius: 12px;
-  scroll-margin-top: 100px;
 }
+.scrape-row :deep(.el-select__wrapper), .scrape-row :deep(.el-input__wrapper) { background: var(--bg) !important }
+.player-wrap { scroll-margin-top: calc(var(--topbar-height) + 12px); padding-block: 20px }
 .dialog-help {
   color: var(--muted);
   font-size: 12px;
   margin: 0 0 18px;
 }
-.no-details {
-  color: var(--faint);
-  font-size: 12px;
-  margin: 0;
-  padding: 12px 0;
-}
+
 .detail-loading {
   color: var(--faint);
   font-size: 13px;
@@ -1415,162 +1171,45 @@ watch(() => props.id, load)
   font-size: 12px;
   margin-bottom: 25px;
 }
-@media (max-width: 1180px) {
+
+@media (max-width: 940px) {
+  .detail-content { grid-template-columns: minmax(0,1fr); gap: 26px; padding-top: 30px }
+  .editorial:not(:has(section)) { display: none }
   .detail {
-    grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
-    gap: 28px;
+    --art-width: 100%;
+    min-height: 0;
+    padding-block: max(144px, 54vw) 0;
   }
-  .detail-content {
-    gap: 28px;
-    grid-template-columns: minmax(0, 1fr) 290px;
+  .cover-wrap::after {
+    background: linear-gradient(to bottom, #0003, transparent 28%, transparent 43%, var(--bg) 99%);
   }
+  .hero-info { width: 100% }
+  .primary-actions { width: min(100%, 510px); margin-top: 20px }
+  .detail-title { font-size: clamp(30px, 6.8vw, 48px) }
+  .number { font-size: 12px }
+  .meta-line { gap: 8px 14px; font-size: 14px; margin-top: 10px }
+  .actor-list { gap: 14px 22px }
+  .editorial { gap: 22px }
 }
-@media (max-width: 1000px) {
-  .detail-content {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .file-panel {
-    position: static;
-    max-width: none;
-  }
-  .file-facts {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 15px;
-  }
-  .file-facts > div {
-    display: grid;
-    gap: 5px;
-  }
-  .file-facts dd {
-    text-align: left;
-  }
-  .scrape-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .file-actions > .el-button {
-    flex: 0 1 auto;
-  }
+@media (max-width: 480px) {
+  .primary-actions { --action-size: 48px; gap: 10px }
+  .btn-play { font-size: 14px }
+  .tags { gap: 6px }
+  .tag { font-size: 13px; padding: 0 11px }
+  .actor { --portrait-size: 44px; gap: 7px; font-size: 14px }
+  .actor-list { gap: 14px }
 }
-@media (max-width: 640px) {
-  .detail-page {
-    padding-top: 12px;
-  }
-  .top-actions {
-    margin-bottom: 8px;
-  }
-  .back-btn {
-    min-height: 44px;
-  }
+@media (max-height: 480px) and (min-width: 560px) {
   .detail {
-    grid-template-columns: minmax(0, 1fr);
-    padding-bottom: 12px;
-    gap: 12px;
+    --art-width: 62vw;
+    min-height: max(292px, 41.34vw);
+    padding-block: 102px 10px;
   }
-  .cover-wrap {
-    width: 100%;
-    margin: 0 auto;
-  }
-  .hero-info {
-    display: flex;
-    flex-direction: column;
-    padding-top: 0;
-  }
-  .media-kicker {
-    order: 1;
-  }
-  .detail-title {
-    order: 2;
-    font-size: 22px;
-    line-height: 1.4;
-    margin: 9px 0 12px;
-  }
-  .meta-line {
-    order: 4;
-    font-size: 12px;
-    gap: 9px 14px;
-    margin: 0 0 8px;
-  }
-  .tag {
-    min-height: 44px;
-  }
-  .primary-actions {
-    order: 3;
-    gap: 8px;
-    margin: 0 0 12px;
-  }
-  .btn-play,
-  .btn-fav {
-    padding: 0 12px;
-    min-height: 48px;
-  }
-  .btn-play {
-    flex: 1 1 auto;
-  }
-  .hero-info :deep(.external-players) {
-    order: 5;
-    margin: 6px 0 0;
-    padding: 0;
-    border: 0;
-  }
-  .hero-info :deep(.ep-action),
-  .hero-info :deep(.ep-toggle) {
-    padding: 0 8px;
-    font-size: 12px;
-  }
-  .hero-info :deep(.ep-icon-btn) {
-    width: 44px;
-    height: 44px;
-  }
-  .detail-content {
-    padding-top: 18px;
-    gap: 27px;
-  }
-  .content-section h2 {
-    margin-bottom: 10px;
-  }
-  .plot {
-    font-size: 14px;
-    line-height: 1.8;
-  }
-  .file-panel {
-    padding: 19px;
-  }
-  .file-facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .scrape-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .management-field {
-    font-size: 12px;
-  }
-  .maintenance-actions > .el-button,
-  .file-actions > .el-button,
-  .record-actions > .el-button {
-    min-height: 44px;
-    flex: 1;
-    font-size: 12px;
-  }
-  .actor-list {
-    gap: 20px;
-  }
-  .player-wrap {
-    padding: 12px;
-    scroll-margin-top: 82px;
-  }
-}
-@media (max-width: 640px) and (max-height: 620px) {
-  .detail-page {
-    padding-top: 8px;
-  }
-  .top-actions {
-    margin-bottom: 4px;
-  }
-  .detail {
-    gap: 8px;
-  }
-  .detail-title {
-    font-size: 21px;
-  }
+  .back-btn { top: var(--topbar-height) }
+  .hero-info { width: 54% }
+  .detail-title { font-size: 26px }
+  .primary-actions { --action-size: 44px; gap: 8px; margin-top: 12px }
+  .btn-play { font-size: 14px }
+  .cover-wrap::after { background: linear-gradient(to right, var(--bg), transparent 70%), linear-gradient(to top, var(--bg), transparent 40%) }
 }
 </style>

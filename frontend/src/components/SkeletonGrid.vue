@@ -33,24 +33,26 @@ withDefaults(
   margin-top: 8px;
 }
 .skeleton-grid {
-  gap: 28px 20px;
+  gap: var(--media-row-gap, 28px) 20px;
 }
 .skeleton-grid.media {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--media-card-min-width)), 1fr));
 }
-.skeleton-grid.actor {
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+.skeleton-grid.actor .skeleton-card {
+  display: grid;
+  grid-template-columns: var(--portrait-size) 1fr;
+  column-gap: 16px;
+  padding-block: 13px;
 }
 .skeleton-grid.actor .skeleton-poster {
+  grid-row: 1 / 3;
   aspect-ratio: 1;
+  border-radius: 24%;
 }
 @media (max-width: 640px) {
   .skeleton-grid.media {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px 14px;
-  }
-  .skeleton-grid.actor {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--media-row-gap, 24px) 14px;
   }
 }
 </style>

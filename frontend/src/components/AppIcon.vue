@@ -1,7 +1,6 @@
-<script setup lang="ts">
-withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 })
-
+<script lang="ts">
 const paths: Record<string, string[]> = {
+  info: ['M12 11v5 M12 7.5v.25 M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0'],
   grid: ['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
   film: ['M5 3h14v18H5z M5 8h14 M5 16h14 M9 3v5 M15 3v5 M9 16v5 M15 16v5'],
   users: [
@@ -24,8 +23,12 @@ const paths: Record<string, string[]> = {
   logout: ['M9 5H4v14h5 M9 12h12 M17 8l4 4-4 4'],
   back: ['M19 12H5 M11 6l-6 6 6 6'],
   chevron: ['M9 5l7 7-7 7'],
+  sortUp: ['M3 18h12 M3 12h9 M3 6h5 M18 19V5 M14 9l4-4 4 4'],
+  sort: ['M3 6h12 M3 12h9 M3 18h5 M18 5v14 M14 15l4 4 4-4'],
   down: ['M6 9l6 6 6-6'],
   play: ['M8 4l12 8-12 8z'],
+  lock: ['M7.25 10V7a4.75 4.75 0 0 1 9.5 0v3', 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z M12 14v3'],
+  unlock: ['M7.25 10V7a4.75 4.75 0 0 1 9.35-1.2', 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z M12 14v3'],
   plus: ['M12 5v14 M5 12h14'],
   folder: ['M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
   refresh: ['M20 7v5h-5 M4 17v-5h5 M6.1 6.1A8 8 0 0 1 20 12 M4 12a8 8 0 0 0 13.9 5.9'],
@@ -50,6 +53,10 @@ const paths: Record<string, string[]> = {
   ],
   layout: ['M3 5h18v14H3z M9 5v14 M9 12h12'],
 }
+</script>
+
+<script setup lang="ts">
+withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 })
 </script>
 
 <template>

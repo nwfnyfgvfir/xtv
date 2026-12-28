@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from './AppIcon.vue'
 import TaskProgress from './TaskProgress.vue'
 import { computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -37,15 +38,18 @@ async function clearHistory() {
       </div>
       <TaskProgress v-for="task in history" :key="task.job_id" :task="task" history />
     </div>
-    <p v-else class="task-empty">暂无后台任务</p>
+    <p v-else class="task-empty"><AppIcon name="bell" :size="32" />暂无后台任务</p>
   </el-drawer>
 </template>
 <style scoped>
 .task-intro {
   margin-bottom: 22px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .task-intro p {
-  font-size: 13px;
+  font-size: 16px;
+  font-weight: 600;
   margin: 0 0 8px;
 }
 .task-intro span,
@@ -60,7 +64,11 @@ async function clearHistory() {
   gap: 12px;
 }
 .task-empty {
-  padding: 60px 0;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 16svh 0;
+  font-size: 16px;
   text-align: center;
 }
 .task-history-title {

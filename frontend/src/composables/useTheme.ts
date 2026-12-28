@@ -6,13 +6,11 @@ export type CardDensity = 'compact' | 'comfortable' | 'spacious'
 
 export interface ThemePreviewPalette {
   bg: string
-  sidebar: string
   panel: string
   border: string
   text: string
   muted: string
   accent: string
-  accentSoft: string
   card1: string
   card2: string
 }
@@ -42,16 +40,14 @@ export const THEMES: readonly ThemeDefinition[] = [
     badge: '深色 · 默认',
     description: '冷峻石墨与矿石青绿点缀，克制专注海报观感',
     scheme: 'dark',
-    themeColor: '#0f1416',
+    themeColor: '#09090b',
     preview: {
-      bg: '#0f1416',
-      sidebar: '#151b1e',
+      bg: '#09090b',
       panel: '#1b2226',
       border: '#2d393f',
-      text: '#eff5f3',
-      muted: '#98aba6',
+      text: '#f7f7f8',
+      muted: '#ababaf',
       accent: '#6fd8b0',
-      accentSoft: 'rgba(111, 216, 176, 0.16)',
       card1: '#233531',
       card2: '#1d2b31',
     },
@@ -66,13 +62,11 @@ export const THEMES: readonly ThemeDefinition[] = [
     themeColor: '#110e0c',
     preview: {
       bg: '#110e0c',
-      sidebar: '#181411',
       panel: '#211b17',
       border: '#3b3129',
       text: '#f5efe6',
       muted: '#b5a694',
       accent: '#e5ad59',
-      accentSoft: 'rgba(229, 173, 89, 0.17)',
       card1: '#3a2b1d',
       card2: '#2d221c',
     },
@@ -87,13 +81,11 @@ export const THEMES: readonly ThemeDefinition[] = [
     themeColor: '#0b101b',
     preview: {
       bg: '#0b101b',
-      sidebar: '#111827',
       panel: '#162033',
       border: '#273552',
       text: '#edf3ff',
       muted: '#93a6c8',
       accent: '#6cb2ff',
-      accentSoft: 'rgba(108, 178, 255, 0.17)',
       card1: '#1c2f4d',
       card2: '#18243b',
     },
@@ -108,13 +100,11 @@ export const THEMES: readonly ThemeDefinition[] = [
     themeColor: '#140f13',
     preview: {
       bg: '#140f13',
-      sidebar: '#1c151b',
       panel: '#251c23',
       border: '#3f303b',
       text: '#f8eff2',
       muted: '#ba9fb0',
       accent: '#f07b94',
-      accentSoft: 'rgba(240, 123, 148, 0.18)',
       card1: '#3d222f',
       card2: '#2f1f2b',
     },
@@ -129,13 +119,11 @@ export const THEMES: readonly ThemeDefinition[] = [
     themeColor: '#edf2ee',
     preview: {
       bg: '#edf2ee',
-      sidebar: '#f5f8f5',
       panel: '#fbfdfb',
       border: '#cedcd1',
       text: '#14241c',
       muted: '#52685b',
       accent: '#1e7552',
-      accentSoft: 'rgba(30, 117, 82, 0.12)',
       card1: '#d4e6db',
       card2: '#dae4df',
     },
@@ -150,13 +138,11 @@ export const THEMES: readonly ThemeDefinition[] = [
     themeColor: '#f3ede3',
     preview: {
       bg: '#f3ede3',
-      sidebar: '#faf6ee',
       panel: '#fffdf8',
       border: '#dfd4c4',
       text: '#221b17',
       muted: '#6c5f55',
       accent: '#bf4b34',
-      accentSoft: 'rgba(191, 75, 52, 0.12)',
       card1: '#ecd9cb',
       card2: '#e4dfd5',
     },

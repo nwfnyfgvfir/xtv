@@ -4,9 +4,10 @@ export const ACTOR_SORT_KEY = 'tv.actor_sort'
 export const DEFAULT_ACTOR_SORT: ActorSort = 'media_count_desc'
 
 export const ACTOR_SORT_OPTIONS: { value: ActorSort; label: string }[] = [
-  { value: 'media_count_desc', label: '作品数 · 多→少' },
-  { value: 'debut_desc', label: '出道日期 · 新→旧' },
-  { value: 'debut_asc', label: '出道日期 · 旧→新' },
+  { value: 'media_count_desc', label: '作品最多' },
+  { value: 'media_count_asc', label: '作品最少' },
+  { value: 'debut_desc', label: '最近出道' },
+  { value: 'debut_asc', label: '最早出道' },
 ]
 
 const VALID = new Set(ACTOR_SORT_OPTIONS.map((o) => o.value))

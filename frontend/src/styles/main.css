@@ -47,8 +47,11 @@
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 20px;
-  --radius-card: 10px;
+  --radius-card: 12px;
   --radius-full: 999px;
+  --group-bg: color-mix(in srgb, var(--text) 7%, var(--bg));
+  --group-radius: 20px;
+  --group-inset: clamp(14px, 4vw, 18px);
 
   /* Motion */
   --dur-1: 120ms;
@@ -69,15 +72,16 @@
   --z-progress: 100;
 
   /* Layout & media invariants */
-  --page-max: 1500px;
+  --page-max: 1800px;
   --poster-ratio: 3 / 2;
   --media-card-min-width: 240px;
-  --gutter: clamp(18px, 3vw, 40px);
+  --gutter: clamp(18px, 4.25vw, 72px);
+  --page-inset: max(var(--gutter), calc((100% - var(--page-max)) / 2 + var(--gutter)));
 
   /* Local font families (no external CDN dependency) */
-  --font-sans-cn: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+  --font-sans-cn: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
   --font-serif-cn: 'Georgia', 'STSong', 'Songti SC', 'Noto Serif CJK SC', 'SimSun', serif;
-  --font-geo: 'Bahnschrift', 'DIN Alternate', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --font-geo: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Bahnschrift', 'DIN Alternate', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --font-body: var(--font-sans-cn);
   --font-display: var(--font-geo);
   --font-serif: var(--font-display);
@@ -124,24 +128,22 @@
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0f1416;
-  --bg-elevated: #151b1e;
-  --panel: #1a2125;
-  --panel-hover: #232c31;
-  --panel-active: #2b363b;
-  --topbar-bg: rgba(15, 20, 22, 0.82);
-  --sidebar-bg: #13191c;
-  --bottom-nav-bg: rgba(19, 25, 28, 0.9);
-  --bg-atmosphere: radial-gradient(72% 46% at 78% 0%, rgba(111, 216, 176, 0.075), transparent 70%);
+  --bg: #09090b;
+  --bg-elevated: #141416;
+  --panel: #1d1d20;
+  --panel-hover: #29292d;
+  --panel-active: #353539;
+  --topbar-bg: rgba(9, 9, 11, 0.8);
+  --bottom-nav-bg: rgba(19, 19, 21, 0.87);
 
-  --border: #2f3b40;
-  --border-strong: #46565d;
-  --border-subtle: #232d32;
+  --border: #343438;
+  --border-strong: #535357;
+  --border-subtle: #262629;
 
-  --text: #eff5f3;
-  --text-soft: #cedad5;
-  --muted: #98aba6;
-  --faint: #7c908a;
+  --text: #f7f7f8;
+  --text-soft: #dedee1;
+  --muted: #ababaf;
+  --faint: #919196;
 
   --accent: #6fd8b0;
   --accent-hover: #8ce5c3;
@@ -156,8 +158,8 @@
   --warning: #e5be7a;
   --ok: #6fd8b0;
 
-  --skeleton: #1e272b;
-  --skeleton-shine: #2a363b;
+  --skeleton: #1c1c1f;
+  --skeleton-shine: #29292c;
   --overlay: rgba(7, 11, 14, 0.72);
   --scrim: linear-gradient(180deg, transparent 45%, rgba(9, 14, 18, 0.5) 72%, rgba(9, 14, 18, 0.88));
 
@@ -185,8 +187,6 @@
   --placeholder-l: 17%;
   --placeholder-fg: #d2e0da;
   --placeholder-muted: #a6bbb1;
-  --placeholder-frame: rgba(220, 242, 232, 0.1);
-  --placeholder-bar: rgba(111, 216, 176, 0.32);
 }
 
 /* Theme 2: 胶片暗房 (Amber Cinema — Art-House Screening Room) */
@@ -202,9 +202,7 @@
   --panel-hover: #2b231d;
   --panel-active: #352b23;
   --topbar-bg: rgba(17, 14, 12, 0.84);
-  --sidebar-bg: #16120f;
   --bottom-nav-bg: rgba(22, 18, 15, 0.92);
-  --bg-atmosphere: radial-gradient(68% 45% at 72% 0%, rgba(229, 173, 89, 0.085), transparent 72%);
 
   --border: #3a3028;
   --border-strong: #544639;
@@ -255,8 +253,6 @@
   --placeholder-l: 16%;
   --placeholder-fg: #e8dccb;
   --placeholder-muted: #baa892;
-  --placeholder-frame: rgba(245, 224, 192, 0.11);
-  --placeholder-bar: rgba(229, 173, 89, 0.36);
 }
 
 /* Theme 3: 午夜靛蓝 (Midnight Indigo — Precision Industrial Slate) */
@@ -273,9 +269,7 @@
   --panel-hover: #1e2b44;
   --panel-active: #263654;
   --topbar-bg: rgba(11, 16, 27, 0.82);
-  --sidebar-bg: #0f1624;
   --bottom-nav-bg: rgba(15, 22, 36, 0.92);
-  --bg-atmosphere: radial-gradient(70% 45% at 80% 0%, rgba(108, 178, 255, 0.09), transparent 72%);
 
   --border: #273552;
   --border-strong: #3b4f78;
@@ -326,8 +320,6 @@
   --placeholder-l: 16%;
   --placeholder-fg: #d5e2fa;
   --placeholder-muted: #9eb3d8;
-  --placeholder-frame: rgba(186, 214, 255, 0.11);
-  --placeholder-bar: rgba(108, 178, 255, 0.36);
 }
 
 /* Theme 4: 绯夜玫瑰 (Velvet Crimson — Intimate Nocturne Lounge) */
@@ -345,9 +337,7 @@
   --panel-hover: #30252f;
   --panel-active: #3c2e3a;
   --topbar-bg: rgba(20, 15, 19, 0.84);
-  --sidebar-bg: #191218;
   --bottom-nav-bg: rgba(25, 18, 24, 0.92);
-  --bg-atmosphere: radial-gradient(66% 45% at 76% 0%, rgba(240, 123, 148, 0.09), transparent 70%);
 
   --border: #3f303b;
   --border-strong: #5a4655;
@@ -398,12 +388,11 @@
   --placeholder-l: 17%;
   --placeholder-fg: #ecdbe3;
   --placeholder-muted: #be9fb0;
-  --placeholder-frame: rgba(252, 216, 228, 0.11);
-  --placeholder-bar: rgba(240, 123, 148, 0.36);
 }
 
 /* Theme 5: 素玉晨雾 (Mineral Mist — Crisp Daylight Light) */
 :root[data-theme='light'] {
+  --group-bg: var(--panel);
   color-scheme: light;
   --bg: #edf2ee;
   --bg-elevated: #f5f8f5;
@@ -411,9 +400,7 @@
   --panel-hover: #e7efe9;
   --panel-active: #dbe7df;
   --topbar-bg: rgba(237, 242, 238, 0.84);
-  --sidebar-bg: #f4f7f4;
   --bottom-nav-bg: rgba(245, 248, 245, 0.92);
-  --bg-atmosphere: radial-gradient(70% 44% at 80% 0%, rgba(30, 117, 82, 0.065), transparent 70%);
 
   --border: #cedcd1;
   --border-strong: #b4c8b9;
@@ -464,12 +451,11 @@
   --placeholder-l: 85%;
   --placeholder-fg: #264234;
   --placeholder-muted: #4c685a;
-  --placeholder-frame: rgba(20, 48, 35, 0.12);
-  --placeholder-bar: rgba(30, 117, 82, 0.34);
 }
 
 /* Theme 6: 暖纸书卷 (Warm Editorial — Archival Print & Vermilion) */
 :root[data-theme='paper'] {
+  --group-bg: var(--panel);
   color-scheme: light;
   --font-display: var(--font-serif-cn);
   --font-serif: var(--font-serif-cn);
@@ -484,9 +470,7 @@
   --panel-hover: #efe7da;
   --panel-active: #e5dac9;
   --topbar-bg: rgba(243, 237, 227, 0.86);
-  --sidebar-bg: #f8f3ea;
   --bottom-nav-bg: rgba(250, 246, 238, 0.94);
-  --bg-atmosphere: radial-gradient(70% 42% at 78% 0%, rgba(191, 75, 52, 0.06), transparent 72%);
 
   --border: #dfd4c4;
   --border-strong: #c8b8a2;
@@ -537,8 +521,6 @@
   --placeholder-l: 87%;
   --placeholder-fg: #3b2d24;
   --placeholder-muted: #6e5c4f;
-  --placeholder-frame: rgba(58, 40, 26, 0.12);
-  --placeholder-bar: rgba(191, 75, 52, 0.34);
 }
 
 /* ============================================================================
@@ -725,17 +707,6 @@ body,
     color var(--dur-2) var(--ease-out);
 }
 
-/* Subtle atmospheric light wash anchored at the top edge */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background: var(--bg-atmosphere);
-  transition: opacity var(--dur-3) var(--ease-out);
-}
-
 #app {
   position: relative;
   z-index: 1;
@@ -802,7 +773,7 @@ img {
 .page-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: var(--text-3xl);
+  font-size: clamp(32px, 3vw, 48px);
   font-weight: 600;
   line-height: var(--leading-tight);
   letter-spacing: var(--tracking-tight);
@@ -1211,6 +1182,7 @@ code {
 .el-dialog {
   --el-dialog-bg-color: var(--panel);
   --el-dialog-title-font-size: var(--text-lg);
+  --el-dialog-padding-primary: clamp(18px, 2vw, 28px);
   background: var(--panel) !important;
   color: var(--text);
   border: 1px solid var(--border);
@@ -1218,6 +1190,16 @@ code {
   box-shadow: var(--shadow-lg) !important;
 }
 
+.el-dialog .el-dialog__headerbtn,
+.el-drawer .el-drawer__close-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+}
+.el-dialog .el-dialog__headerbtn:hover,
+.el-drawer .el-drawer__close-btn:hover {
+  background: var(--panel-hover);
+}
 .el-dialog__title {
   color: var(--text) !important;
   font-weight: 600;
@@ -1230,6 +1212,7 @@ code {
 }
 
 .el-drawer__title {
+  font-size: 22px !important;
   color: var(--text) !important;
   font-weight: 600;
 }
@@ -1494,4 +1477,107 @@ code {
   .el-select__wrapper {
     min-height: 42px;
   }
+}
+
+/* Shared stage geometry for the library, onboarding and login. */
+.cinema-stage {
+  isolation: isolate;
+  position: relative;
+  color: white;
+  margin-top: calc(-1 * var(--topbar-height));
+  padding-inline: var(--page-inset);
+}
+.screen-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 48px;
+  min-width: 132px;
+  padding: 0 26px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: #fff;
+  color: #111114;
+  font-size: 16px;
+  font-weight: 650;
+  text-shadow: none;
+  cursor: pointer;
+  transition: transform var(--dur-2) var(--ease-out), background-color var(--dur-2);
+}
+.screen-button:hover {
+  transform: scale(1.035);
+}
+.screen-button:active {
+  transform: scale(.98);
+}
+.cinema-stage :focus-visible {
+  outline-color: white;
+  outline-offset: 4px;
+}
+/* Felix Mooneeram, https://unsplash.com/photos/evlkOfkQ5rE (Unsplash License) */
+.auditorium {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100svh;
+  padding: max(90px, 12svh) var(--gutter) 31svh;
+  background: linear-gradient(0deg, rgb(0 0 0 / 54%), transparent 42%),
+    #000 url('../assets/auditorium.jpg') center / cover no-repeat;
+  text-align: center;
+  color: white;
+}
+.auditorium h1 {
+  margin: 0;
+  font-size: clamp(36px, 4.25vw, 76px);
+  font-weight: 700;
+  letter-spacing: -.035em;
+  line-height: 1.22;
+}
+.auditorium p {
+  color: rgb(255 255 255 / 74%);
+  font-size: clamp(14px, 1.15vw, 18px);
+  margin: 18px 0 30px;
+  text-wrap: balance;
+}
+@media (max-width: 860px) {
+  .auditorium.cinema-stage {
+    min-height: calc(100svh - 68px - env(safe-area-inset-bottom));
+  }
+}
+
+.actor-grid,
+.skeleton-grid.actor {
+  --portrait-size: clamp(54px, 10.8vw, 68px);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 0 clamp(30px, 4vw, 72px);
+}
+@media (max-width: 640px) {
+  .actor-grid, .skeleton-grid.actor { --portrait-size: clamp(52px, 10.8vw, 60px) }
+}
+.page .catalog-tools .el-select__wrapper,
+.page .catalog-tools .el-input__wrapper {
+  min-height: 44px;
+  border-radius: var(--radius-full);
+  padding-inline: 16px;
+  background: var(--bg-elevated) !important;
+}
+.catalog-tools .el-button.el-button,
+.page-header .el-button.el-button,
+.el-dialog__footer .el-button.el-button,
+.el-message-box__btns .el-button.el-button {
+  min-height: 44px;
+  border-radius: var(--radius-full);
+  padding-inline: 20px;
+}
+.catalog-tools .el-button.el-button--primary,
+.page-header .el-button.el-button--primary {
+  --el-button-bg-color: var(--text);
+  --el-button-border-color: transparent;
+  --el-button-text-color: var(--bg);
+  --el-button-hover-bg-color: var(--text-soft);
+  --el-button-hover-text-color: var(--bg);
+  --el-button-hover-border-color: transparent;
 }

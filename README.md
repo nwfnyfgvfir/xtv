@@ -82,31 +82,27 @@ cp .env.example .env
 nano .env   # 或 vim
 ```
 
-必改项：
-
-| 变量 | 说明 |
-|------|------|
-| `TV_IMAGE` | GHCR 镜像，如 `ghcr.io/<owner>/<repo>:latest` 或 `:0.1.0` |
-| `METATUBE_BASE_URL` | MetaTube 根地址 |
-| `METATUBE_TOKEN` | Bearer Token |
-| `ADMIN_PASSWORD` | 管理员登录密码（公网部署强烈建议设置；开启后流媒体与图片代理自动启用签名校验） |
-| `JWT_SECRET` | 签名密钥；未改或留空时自动在 `/data/.jwt_secret` 生成并持久化随机密钥 |
-| `HOST_PORT` | 宿主机端口，默认 `8000` |
-| `CORS_ORIGINS` | 生产同源可填 `*`；反代固定域名可写 `https://tv.example.com` |
-
-示例：
+首次部署填写镜像地址和管理员密码。密码留空时不会启用登录验证，能访问服务的人也能修改设置。
 
 ```env
 TV_IMAGE=ghcr.io/yourname/tv:latest
-HOST_PORT=8000
-MEDIA_DIR=./media
-DATA_DIR=./data
-
-METATUBE_BASE_URL=https://openai-proxy.caowxj.eu.org
-METATUBE_TOKEN=你的_metatube_token
-
-CORS_ORIGINS=*
+ADMIN_PASSWORD=请替换为随机长密码
 ```
+
+宿主机端口默认 `8000`，影片目录默认 `./media`，数据目录默认 `./data`。需要自定义时再写入 `HOST_PORT`、`MEDIA_DIR`、`DATA_DIR`，修改后用 `docker compose up -d --force-recreate` 重建容器。`JWT_SECRET` 留空时服务会生成密钥并保存在 `/data/.jwt_secret`。请持久化数据目录。
+
+启动后，在网页 **设置** 中管理日常配置。
+
+| 入口 | 可修改的项目 |
+| --- | --- |
+| 媒体库 | 扫描扩展名、自动刮削、并发刮削数量、扫描等待时间 |
+| 刮削来源 | MetaTube 与 Stash 地址、凭证、来源优先级 |
+| 自动翻译 | 翻译服务、API 地址与密钥、模型、代理 |
+| 图片设置 | 图片代理模式、本站地址、外部代理地址 |
+| 运行设置 | 登录和播放链接有效期、跨域来源、日志级别、调试模式 |
+
+网页只提交改动的字段，保存在数据库中，不会改写 `.env`。每项依次采用网页已保存的值、环境变量、程序默认值。修改登录或播放链接有效期只影响新登录和新生成的签名链接。管理员密码、认证开关、签名密钥和启动路径由部署端管理。
+
 
 容器内固定：
 
@@ -200,13 +196,20 @@ SQLite 文件索引批次在进入嵌套事务前使用 `BEGIN IMMEDIATE` 申请
 
 下载临时目录和成品目录应分开设置：[N_m3u8DL-RE 的 `--tmp-dir` / `--save-dir`](https://github.com/nilaoda/N_m3u8DL-RE)、[yt-dlp 的临时路径配置](https://github.com/yt-dlp/yt-dlp#output-template-examples)均支持这种布局。
 
-环境变量 `SCAN_EVENT_DEBOUNCE_SECONDS=15` 控制文件事件的合并时间。原有媒体、收藏、播放进度和后台任务保留。
+在 **设置 → 媒体库** 调整扫描等待时间，默认 15 秒，可设为 0 到 60 秒。同一批文件事件会合并处理。原有媒体、收藏、播放进度和后台任务保留。
+
 
 ### 媒体库排序
 
 在媒体库标签栏右侧的“媒体库管理”菜单选择“排序媒体库”，或进入“设置 → 媒体库 → 媒体库顺序”。拖动手柄即可调整顺序，松开后自动保存到服务端。支持手机触摸拖动、上下按钮及键盘方向键。排序后的媒体库列表在刷新及其他设备上保持一致，不更改当前选中的媒体库、影片归属或后台任务。新建媒体库追加在最后。
 
 ### 封面显示与图片回退
+
+影片列表、继续观看和重复影片对比按需加载封面，视口下方预留约一排的加载距离。详情页、原图查看和首页展映图继续使用原尺寸图片。
+
+本站代理和本地备份通过 `variant=card` 提供同一张封面的小图，保留完整构图。服务首次收到请求时用 Pillow 等比缩小到最长边 576 像素以内，优先生成高质量 WebP，再根据图片复杂度调整质量和尺寸，目标为每张不超过 40 KB。已小于等于 20 KB 的图片、动图、超过 2000 万像素的图片以及转换失败或没有缩小体积的图片沿用原图。外部代理模板仍按原配置直连。
+
+缩略图按原图内容复用，存放在数据目录的 `scraped-images/cards-v1/` 下。已有本地原图首次显示时即可生成，替换封面后自动使用新的内容地址。清理无引用的原图时会一并清理对应缩略图。未登记的代理请求不会单独写入永久缓存。
 
 媒体库、详情页和重复影片对比统一使用横版 `3:2` 海报画框，未刮削、加载中、已刮削、无图及加载失败时保持相同尺寸，加载骨架也使用同一比例。图片直接拉伸铺满画框，完整保留内容，不裁剪、不留空边、不加模糊背景；原图比例不同时允许拉伸变形。详情页点击封面可按原始比例查看图片。各页面按“完整封面 → 对应本地备份 → 缩略图 → 对应本地备份 → 背景大图 → 对应本地备份”的顺序尝试；头像也会在远程失败后尝试本地备份。同一地址只尝试一次，全部加载失败时显示占位图，详情页还提供图片重试操作。已有影片升级后刷新页面即可生效，无需重新刮削。
 
@@ -237,7 +240,7 @@ B 地址应通过 DNS、证书及反向代理接入**同一个 TV 服务**；仅
 ### Stash 社区刮削器与 Stash-box（可选）
 
 1. 在 Stash 中安装需要的社区刮削器，或配置所需的 Stash-box（如 StashDB）。Stash-box 的服务地址和凭证继续由 Stash 管理，TV 不读取它的 API Key。
-2. 在本项目 **设置 → 刮削后端** 选择 **Stash（社区刮削器 / Stash-box）**，填写现有 Stash 服务地址和 API Key，保存后刷新源列表。已配置的实例会显示为 `名称（Stash-box）`，可与社区刮削器一起设置优先级。地址支持根地址或完整的 `/graphql` 地址，且须能从本项目后端访问；容器里的 `127.0.0.1` 指向容器自身。
+2. 在本项目 **设置 → 刮削来源** 选择 **Stash（社区刮削器 / Stash-box）**，填写现有 Stash 服务地址和 API Key，保存后刷新源列表。已配置的实例会显示为 `名称（Stash-box）`，可与社区刮削器一起设置优先级。地址支持根地址或完整的 `/graphql` 地址，且须能从本项目后端访问；容器里的 `127.0.0.1` 指向容器自身。
 3. API Key 从 Stash **设置 → 安全 → 身份验证** 获取。Stash 未开启鉴权时可以留空；已保存的 Key 不回显，输入框留空保留原值。
 4. 从源列表选择刮削器或 Stash-box，拖动手柄设置优先级。优先源全部未命中后始终继续尝试其余适用源；优先级只决定先后顺序。MetaTube 与 Stash 的优先级和凭证各自保存，切换后端不会覆盖另一边的配置。
 5. 扫描时以原文件名搜索，Stash 名称/片段查询会临时移除末尾的 `C/CH` 字幕后缀，原编号和中文字幕标记保留；影片详情页可选择来源重刮。对于标记 **仅 URL** 的源，填写站点影片链接后由 Stash 匹配 URL 刮削器，来源 URL 不作后缀调整。Stash-box 支持 `/scenes/<UUID>` 场景链接：与配置地址同源时自动识别；若 Stash 使用内网地址、链接使用外网域名，请手动选择对应的 Stash-box。没有番号的影片也可通过来源 URL 刮削。
@@ -263,7 +266,7 @@ Stash-box 来源使用基于端点生成的稳定 ID，配置列表重新排序�
 
 ### AI 翻译（可选）
 
-在 **设置 → 翻译服务** 选择 **AI 翻译（OpenAI 兼容）**，填写 API 地址、模型名称和 API Key 后保存。API 地址支持域名根地址、以 `/v1` 结尾的地址或完整的 `/v1/chat/completions` 地址，缺少的路径会自动补齐。模型名称填写所用服务实际提供的名称；本地免鉴权服务可以不填 Key。已保存的 Key 不会回显，输入框留空会保留原值。
+在 **设置 → 自动翻译** 选择 **AI 翻译（OpenAI 兼容）**，填写 API 地址、模型名称和 API Key 后保存。API 地址支持域名根地址、以 `/v1` 结尾的地址或完整的 `/v1/chat/completions` 地址，缺少的路径会自动补齐。模型名称填写所用服务实际提供的名称；本地免鉴权服务可以不填 Key。已保存的 Key 不会回显，输入框留空会保留原值。
 
 也可以在 `.env` 配置：
 
@@ -312,12 +315,8 @@ server {
 }
 ```
 
-此时 `.env` 可设：
+反向代理使用同一域名时，可在 **设置 → 运行设置 → 跨域访问** 中填写 `https://tv.example.com`，替换为实际站点来源。宿主机端口默认是 `8000`。
 
-```env
-CORS_ORIGINS=https://tv.example.com
-HOST_PORT=8000
-```
 
 ---
 
@@ -355,20 +354,8 @@ docker run --rm -p 8000:8000 --env-file .env \
 
 ## 1. 环境变量
 
-```bash
-cp .env.example .env
-# 开发时 CORS 建议：
-# CORS_ORIGINS=http://127.0.0.1:5173,http://localhost:5173
-# MEDIA_ROOT / DATABASE_URL 可用相对路径（见 .env.example 开发说明）
-```
+本地开发可以直接使用默认值。后端默认读取项目下的 `media` 和 `data/app.db`，跨域来源默认允许 `127.0.0.1` 和 `localhost` 的 HTTP 端口 `5173`。如需更改路径，可在根目录 `.env` 设置 `MEDIA_ROOT` 和 `DATABASE_URL`。其他业务参数可在网页中修改。
 
-开发可在 `.env` 使用：
-
-```env
-DATABASE_URL=sqlite:///./data/app.db
-MEDIA_ROOT=./media
-CORS_ORIGINS=http://127.0.0.1:5173,http://localhost:5173
-```
 
 ## 2. 后端
 
@@ -433,7 +420,7 @@ PYTHONPATH=backend conda run -n tv python -m pytest -q tests
 | 现象 | 排查 |
 |------|------|
 | `pull` 拒绝 / not found | 检查 `TV_IMAGE`、是否 `docker login ghcr.io`、包是否 public |
-| MetaTube 失败 | Token 是否 `Bearer` 可用；VPS 能否访问 `METATUBE_BASE_URL` |
+| MetaTube 失败 | Token 是否 `Bearer` 可用；服务器能否访问“刮削来源”中的 MetaTube 地址 |
 | `.strm` 无法播放 | 文件首行是否为完整 `http(s)://` 直链；浏览器能否直接打开该 URL |
 | 扫描为空 | 卷挂载是否指向有文件的目录；库路径是否为 `local` / `strm` |
 | 数据库路径错乱 | 生产务必用 compose 注入的 `sqlite:////data/app.db` + `/data` 卷 |

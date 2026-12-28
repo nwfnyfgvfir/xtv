@@ -92,14 +92,20 @@ def store_scraped_image(value: str | None) -> str | None:
     return store_image_bytes(body)
 
 
-def store_image_bytes(body: bytes) -> str | None:
-    """Store inline artwork and remote backups in the same content-addressed store."""
+def stored_image_name(body: bytes) -> str | None:
     if not body or len(body) > MAX_IMAGE_BYTES:
         return None
     extension = _SCRAPED_IMAGE_EXTENSIONS.get(image_content_type(body) or '')
     if not extension:
         return None
-    name = f"{hashlib.sha256(body).hexdigest()}.{extension}"
+    return f"{hashlib.sha256(body).hexdigest()}.{extension}"
+
+
+def store_image_bytes(body: bytes) -> str | None:
+    """Store inline artwork and remote backups in the same content-addressed store."""
+    name = stored_image_name(body)
+    if not name:
+        return None
     path = scraped_image_path(name)
     if path is None:
         return None

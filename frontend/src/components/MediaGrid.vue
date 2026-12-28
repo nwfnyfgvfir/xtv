@@ -46,12 +46,12 @@ watch(
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--media-card-min-width)), 1fr));
-  gap: 28px 20px;
+  gap: var(--media-row-gap, 28px) 20px;
 }
 @media (max-width: 640px) {
   .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px 14px;
+    gap: var(--media-row-gap, 24px) 14px;
   }
 }
 </style>

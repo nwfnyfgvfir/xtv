@@ -4,12 +4,12 @@ export const MEDIA_SORT_KEY = 'tv.media_sort'
 export const DEFAULT_MEDIA_SORT: MediaSort = 'created_desc'
 
 export const MEDIA_SORT_OPTIONS: { value: MediaSort; label: string }[] = [
-  { value: 'created_desc', label: '入库时间 · 新→旧' },
-  { value: 'created_asc', label: '入库时间 · 旧→新' },
-  { value: 'number_asc', label: '番号 · A→Z' },
-  { value: 'number_desc', label: '番号 · Z→A' },
-  { value: 'release_desc', label: '发行日期 · 新→旧' },
-  { value: 'release_asc', label: '发行日期 · 旧→新' },
+  { value: 'created_desc', label: '最新入库' },
+  { value: 'created_asc', label: '最早入库' },
+  { value: 'number_asc', label: '番号 A–Z' },
+  { value: 'number_desc', label: '番号 Z–A' },
+  { value: 'release_desc', label: '最新发行' },
+  { value: 'release_asc', label: '最早发行' },
 ]
 
 const VALID = new Set(MEDIA_SORT_OPTIONS.map((o) => o.value))

@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import TvMark from '@/components/TvMark.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import { useAuth } from '@/composables/useAuth'
 import { safeRedirectPath } from '@/router'
@@ -28,120 +29,78 @@ async function onSubmit() {
 </script>
 
 <template>
-  <div class="login-page">
-    <div class="login-theme">
-      <ThemeSwitcher :show-settings-link="false" />
-    </div>
-    <div class="card">
-      <div class="brand">
-        <span class="brand-mark">tv<span>·</span></span>
-        <span class="brand-divider" aria-hidden="true" />
-        <span class="brand-sub">私人影音库<small>YOUR PRIVATE COLLECTION</small></span>
-      </div>
-      <h1 class="login-title">登录</h1>
-      <p class="muted login-hint">
-        {{ authEnabled ? '输入管理员密码以继续' : '当前未配置 ADMIN_PASSWORD，开发模式可直接进入' }}
-      </p>
-      <el-form @submit.prevent="onSubmit">
-        <el-form-item>
-          <el-input
-            v-model="password"
-            type="password"
-            show-password
-            size="large"
-            placeholder="管理员密码"
-            @keyup.enter="onSubmit"
-          />
-        </el-form-item>
-        <el-button type="primary" size="large" :loading="loading" class="submit" @click="onSubmit">
-          进入
-        </el-button>
-      </el-form>
-    </div>
+  <div class="auditorium login-page">
+    <div class="login-theme"><ThemeSwitcher compact :show-settings-link="false" /></div>
+    <TvMark class="login-mark" />
+    <h1>登录</h1>
+    <p>{{ authEnabled ? '输入管理员密码，进入私人放映厅。' : '当前未设置管理员密码，可直接进入。' }}</p>
+    <el-form @submit.prevent="onSubmit">
+      <el-input
+        v-model="password"
+        type="password"
+        autocomplete="current-password"
+        show-password
+        size="large"
+        aria-label="管理员密码"
+        placeholder="管理员密码"
+      />
+      <el-button :loading="loading" class="submit" native-type="submit">进入</el-button>
+    </el-form>
   </div>
 </template>
 
 <style scoped>
 .login-page {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 100dvh;
-  padding: var(--space-6) var(--gutter);
+  padding-bottom: 27svh;
+  background-image: linear-gradient(#0002 35%, #0009), url('../assets/auditorium.jpg');
 }
 .login-theme {
-  position: fixed;
+  position: absolute;
   top: 20px;
-  right: 20px;
+  right: var(--gutter);
+  text-align: left;
+  color: var(--text);
   z-index: var(--z-sticky);
 }
-.card {
-  position: relative;
-  overflow: hidden;
-  width: min(410px, 100%);
-  padding: var(--space-10) var(--space-8) var(--space-8);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-lg);
+.login-mark {
+  margin-bottom: 24px;
 }
-.card::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 3px;
-  background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 30%, transparent));
+.login-page h1 {
+  font-size: 32px;
 }
-.brand {
-  display: flex;
-  align-items: center;
+.login-page p {
+  margin: 10px 0 24px;
+  font-size: 14px;
+}
+.el-form {
+  width: min(342px, 100%);
+  display: grid;
   gap: 14px;
-  margin-bottom: var(--space-8);
 }
-.brand-mark {
-  font-family: var(--font-display);
-  font-size: 38px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.07em;
-  color: var(--text);
+.el-form :deep(.el-input__wrapper) {
+  border-radius: var(--radius-full);
+  min-height: 50px;
+  padding-inline: 22px;
+  background: rgb(40 40 44 / 86%) !important;
 }
-.brand-mark > span {
-  color: var(--accent);
+.el-form :deep(input) {
+  color: white;
+  font-size: 16px;
 }
-.brand-divider {
-  width: 1px;
-  height: 24px;
-  background: var(--border-strong);
+.el-form :deep(input::placeholder) {
+  color: #b4b4ba;
 }
-.brand-sub {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-soft);
-}
-.brand-sub small {
-  display: block;
-  margin-top: 3px;
-  font-size: 7px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  color: var(--faint);
-}
-.login-title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  letter-spacing: var(--tracking-tight);
-  color: var(--text);
-}
-.login-hint {
-  margin: var(--space-2) 0 var(--space-6);
-  font-size: var(--text-sm);
-}
-.submit {
+.el-button.submit {
   width: 100%;
+  min-height: 50px;
+  border-radius: var(--radius-full);
+  color: #101014;
+  background: white;
+  border: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.el-button.submit:hover {
+  background: #dedee1;
 }
 </style>

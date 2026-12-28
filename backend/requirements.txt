@@ -7,3 +7,4 @@ httpx[socks]>=0.28.0
 python-multipart>=0.0.17
 PyJWT>=2.9.0
 watchdog>=4.0.0
+Pillow>=11.3.0

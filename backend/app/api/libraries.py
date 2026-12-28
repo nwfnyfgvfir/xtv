@@ -20,15 +20,24 @@ from app.services.watcher import reload_watches, watcher_status
 router = APIRouter()
 
 
-def _library_out(db: Session, lib: Library) -> LibraryOut:
-    count = db.query(func.count(MediaItem.id)).filter(MediaItem.library_id == lib.id).scalar() or 0
-    data = LibraryOut.model_validate(lib)
-    state = next((entry for entry in watcher_status().get('libraries', []) if entry['id'] == lib.id), None)
-    if state:
-        data.watch_mode, data.watch_error = state['mode'], state['error']
-    data.media_count = int(count)
-    data.content_revision = get_revision(lib.id)
-    return data
+def _library_outputs(db: Session, libraries: list[Library]) -> list[LibraryOut]:
+    if not libraries:
+        return []
+    counts = db.query(MediaItem.library_id, func.count()).group_by(MediaItem.library_id)
+    if len(libraries) == 1:
+        counts = counts.filter(MediaItem.library_id == libraries[0].id)
+    media_counts = dict(counts.all())
+    states = {entry["id"]: entry for entry in watcher_status().get("libraries", [])}
+    result = []
+    for lib in libraries:
+        data = LibraryOut.model_validate(lib)
+        state = states.get(lib.id)
+        if state:
+            data.watch_mode, data.watch_error = state["mode"], state["error"]
+        data.media_count = media_counts.get(lib.id, 0)
+        data.content_revision = get_revision(lib.id)
+        result.append(data)
+    return result
 
 
 @router.get("/browse", response_model=BrowseDirsOut)
@@ -54,7 +63,7 @@ def list_libraries(
     db: Session = Depends(get_db),
 ) -> list[LibraryOut]:
     libs = db.query(Library).order_by(Library.sort_order.asc(), Library.id.asc()).all()
-    return [_library_out(db, lib) for lib in libs]
+    return _library_outputs(db, libs)
 
 
 @router.get("/query/{cache_buster}", response_model=list[LibraryOut])
@@ -70,7 +79,7 @@ def query_libraries_with_cache_buster(
 @router.put("/order", response_model=list[LibraryOut])
 def order_libraries(
     body: LibraryOrder,
-    _: Annotated[dict, Depends(require_auth)],
+    user: Annotated[dict, Depends(require_auth)],
     db: Session = Depends(get_db),
 ) -> list[LibraryOut]:
     if len(set(body.ids)) != len(body.ids):
@@ -81,7 +90,7 @@ def order_libraries(
     for position, library_id in enumerate(body.ids):
         libraries[library_id].sort_order = position
     db.commit()
-    return [_library_out(db, libraries[library_id]) for library_id in body.ids]
+    return list_libraries(user, db)
 
 
 @router.post("", response_model=LibraryOut)
@@ -96,7 +105,7 @@ def create_library(
     db.commit()
     db.refresh(lib)
     reload_watches()
-    return _library_out(db, lib)
+    return _library_outputs(db, [lib])[0]
 
 
 @router.patch("/{library_id}", response_model=LibraryOut)
@@ -121,7 +130,7 @@ def update_library(
     db.commit()
     db.refresh(lib)
     reload_watches()
-    return _library_out(db, lib)
+    return _library_outputs(db, [lib])[0]
 
 
 @router.delete("/{library_id}", status_code=204)

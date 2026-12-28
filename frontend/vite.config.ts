@@ -58,8 +58,17 @@ export default defineConfig({
   build: {
     sourcemap: false,
     chunkSizeWarningLimit: 900,
-    // Do NOT force-split axios/vue/element-plus — causes circular ESM init
-    // (TypeError: e is not a function → black screen). Route lazy-load is enough;
-    // artplayer stays in the detail async chunk via dynamic import.
+    // Group by entry usage, keeping the startup graph together. Splitting
+    // Vue, Axios and Element Plus by package can create circular ESM imports.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'startup', tags: ['$initial'] },
+            { name: 'common', minShareCount: 3 },
+          ],
+        },
+      },
+    },
   },
 })

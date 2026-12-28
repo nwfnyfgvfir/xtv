@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from sqlalchemy.orm import Session
 
 from app.services.image_backups import local_image_urls, preload_backup_map
-from app.services.images import rewrite_image_url
+from app.services.images import rewrite_image_url, site_image_path
 
 MEDIA_IMAGE_FIELDS = ("cover_url", "thumb_url", "backdrop_url")
 ACTOR_IMAGE_FIELDS = ("image_url",)
@@ -20,7 +20,14 @@ def preload_actor_backups(db: Session | None, actors: Iterable[object]) -> dict[
     return preload_backup_map(db, actors, ACTOR_IMAGE_FIELDS)
 
 
-def media_image_urls(item, *, backup_map: dict[str, str] | None = None) -> dict[str, str | None]:
+def _card_url(url: str) -> str:
+    # Never append TV parameters to an external provider's signed URL.
+    if not site_image_path(url):
+        return url
+    return url + ("&" if "?" in url else "?") + "variant=card"
+
+
+def media_image_urls(item, *, backup_map: dict[str, str] | None = None) -> dict[str, str | list[str] | None]:
     backups = local_image_urls(item, MEDIA_IMAGE_FIELDS, backup_map=backup_map)
     urls = {}
     for field in MEDIA_IMAGE_FIELDS:
@@ -30,7 +37,8 @@ def media_image_urls(item, *, backup_map: dict[str, str] | None = None) -> dict[
             provider_id=item.provider_id,
         )
         urls[field.removesuffix("_url") + "_local_url"] = backups[field]
-    return urls
+    cards = list(dict.fromkeys(_card_url(url) for url in urls.values() if url))
+    return {**urls, "card_image_urls": cards}
 
 
 def attach_media_images(data, item, *, backup_map: dict[str, str] | None = None) -> None:
