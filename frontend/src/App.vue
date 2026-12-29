@@ -23,12 +23,14 @@ const navigation = [
   { key: 'library', label: '媒体库', path: '/', icon: 'grid' },
   { key: 'actors', label: '演员', path: '/actors', icon: 'users' },
   { key: 'favorites', label: '收藏', path: '/favorites', icon: 'heart' },
+  { key: 'files', label: '文件', path: '/files', icon: 'folder' },
   { key: 'settings', label: '设置', path: '/settings', icon: 'settings' },
 ] as const
 const active = computed(() => {
   if (route.path.startsWith('/settings') || route.path.startsWith('/duplicates')) return 'settings'
   if (route.path.startsWith('/actors')) return 'actors'
   if (route.path.startsWith('/favorites')) return 'favorites'
+  if (route.name === 'files') return 'files'
   return 'library'
 })
 const activeIndex = computed(() => navigation.findIndex((item) => item.key === active.value))
@@ -131,7 +133,7 @@ router.onError(finishNavigation)
     <nav
       v-if="showChrome && route.name"
       class="bottom-nav"
-      :style="{ '--active-index': activeIndex }"
+      :style="{ '--active-index': activeIndex, '--tab-count': navigation.length }"
       aria-label="手机主导航"
     >
       <router-link
@@ -252,6 +254,11 @@ router.onError(finishNavigation)
 .bottom-nav {
   display: none;
 }
+@media (min-width: 861px) and (max-width: 1080px) {
+  .desktop-nav a { padding-inline: 12px; white-space: nowrap }
+  .brand { margin-right: 0 }
+  .topbar { gap: 8px }
+}
 @media (max-width: 860px) {
   .app-shell {
     --topbar-height: 64px;
@@ -276,7 +283,7 @@ router.onError(finishNavigation)
     width: min(440px, calc(100% - 32px));
     z-index: var(--z-nav);
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(var(--tab-count), 1fr);
     padding: 5px;
     border: 1px solid color-mix(in srgb, var(--text) 13%, transparent);
     border-radius: 40px;
@@ -296,7 +303,7 @@ router.onError(finishNavigation)
     top: 5px;
     bottom: 5px;
     left: 5px;
-    width: calc((100% - 10px) / 4);
+    width: calc((100% - 10px) / var(--tab-count));
     transform: translateX(calc(var(--active-index) * 100%));
     border-radius: inherit;
     background: var(--text);

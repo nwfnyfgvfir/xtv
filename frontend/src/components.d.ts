@@ -41,6 +41,8 @@ declare module 'vue' {
     ElSwitch: typeof import('element-plus/es')['ElSwitch']
     ExternalPlayersBar: typeof import('./components/ExternalPlayersBar.vue')['default']
     FallbackImage: typeof import('./components/FallbackImage.vue')['default']
+    FileActionDialog: typeof import('./components/FileActionDialog.vue')['default']
+    FileTransfer: typeof import('./components/FileTransfer.vue')['default']
     HeaderSearch: typeof import('./components/HeaderSearch.vue')['default']
     LibraryFilterControls: typeof import('./components/LibraryFilterControls.vue')['default']
     LibraryOrderList: typeof import('./components/LibraryOrderList.vue')['default']

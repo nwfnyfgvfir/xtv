@@ -553,6 +553,24 @@ def run_rescrape_pending_job(job_id: str, library_id: int) -> None:
         db.close()
 
 
+def update_media_path(item: MediaItem, old_path: Path, new_path: Path) -> None:
+    """Keep media identity, manual metadata, playback and favorites across disk moves."""
+    item.filename = new_path.name
+    item.path = str(new_path.resolve())
+    if old_path.name != new_path.name:
+        apply_source_name(item, new_path, renamed=True)
+        if subtitle_flag(old_path.name) and not subtitle_flag(new_path.name):
+            try:
+                tags = json.loads(item.tags_json or "[]")
+            except ValueError:
+                tags = []
+            if not isinstance(tags, list) or not {"中文字幕", "中字"}.intersection(str(tag) for tag in tags):
+                item.subtitle_flag = None
+    file_stat = new_path.stat()
+    item.file_mtime_ns = str(file_stat.st_mtime_ns)
+    item.file_identity = file_identity(file_stat)
+
+
 def rename_media_item(db: Session, library_id: int, media_id: int, new_filename: str) -> dict:
     """Rename a media file on disk and update DB path/filename.
 
@@ -620,20 +638,8 @@ def rename_media_item(db: Session, library_id: int, media_id: int, new_filename:
                 raise FileExistsError(f"已存在同名目标文件 {destination.name}")
             source.rename(destination)
             moved.append((source, destination))
-        resolved_destination = str(new_path.resolve())
-        item.filename = new_path.name
-        item.path = resolved_destination
-        apply_source_name(item, new_path, renamed=True)
-        if subtitle_flag(old_path.name) and not subtitle_flag(new_path.name):
-            try:
-                tags = json.loads(item.tags_json or "[]")
-            except ValueError:
-                tags = []
-            if not isinstance(tags, list) or not {"中文字幕", "中字"}.intersection(str(tag) for tag in tags):
-                item.subtitle_flag = None
-        file_stat = new_path.stat()
-        item.file_mtime_ns = str(file_stat.st_mtime_ns)
-        item.file_identity = file_identity(file_stat)
+        update_media_path(item, old_path, new_path)
+        resolved_destination = item.path
         db.commit()
     except Exception as exc:  # noqa: BLE001
         for source, destination in reversed(moved):

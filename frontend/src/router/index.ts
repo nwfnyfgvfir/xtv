@@ -36,6 +36,11 @@ const router = createRouter({
       meta: { keepAlive: true },
     },
     {
+      path: '/files',
+      name: 'files',
+      component: () => import('@/views/FilesView.vue'),
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/SettingsView.vue'),
@@ -57,6 +62,7 @@ const router = createRouter({
       from.name === 'detail' || from.name === 'actor-detail'
     if (returningFromDetail && hasPendingListAnchor()) return false
     if (saved) return saved
+    if (to.name === 'files' && to.query.path !== from.query.path) return { top: 0 }
     if (to.hash) return { el: to.hash }
     if (to.path !== from.path || to.query.q !== from.query.q) return { top: 0 }
     return undefined

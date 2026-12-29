@@ -132,11 +132,15 @@ def discover_sidecar_subtitles(media_path: Path) -> list[Path]:
 def plan_sidecar_renames(media_path: Path, new_path: Path) -> list[tuple[Path, Path]]:
     entries = list(media_path.parent.iterdir())
     owned = _owned_sidecars(media_path, entries)
+    if not owned:
+        return []
+    if media_path.parent != new_path.parent:
+        entries = list(new_path.parent.iterdir())
     new_stems = _media_stems(new_path, entries, replacing=media_path)
     renames = []
     destinations = set()
     for path, length in owned:
-        destination = path.with_name(new_path.stem + path.name[length:])
+        destination = new_path.with_name(new_path.stem + path.name[length:])
         if destination == path:
             continue
         if (os.path.lexists(destination) or destination in destinations

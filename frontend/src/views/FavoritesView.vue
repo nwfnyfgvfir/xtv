@@ -11,6 +11,7 @@ import ActorGrid from '@/components/ActorGrid.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import { favoriteChange, listFavoriteActors, listFavorites } from '@/api/media'
+import { fileCatalogRevision } from '@/api/files'
 import type { Actor, MediaListItem, MediaSort } from '@/api/types'
 import { usePagedRoute } from '@/composables/usePagedRoute'
 import { getErrorMessage } from '@/utils/errors'
@@ -172,6 +173,11 @@ function removeFromList<T extends { id: number }>(items: T[], id: number, kind: 
   total.value = Math.max(0, total.value - 1)
   return items.filter((item) => item.id !== id)
 }
+
+watch(fileCatalogRevision, () => {
+  needsReload = true
+  if (canLoad()) void load()
+})
 
 watch(favoriteChange, (change) => {
   if (!change || (change.kind === 'actor') !== (tab.value === 'actors')) return

@@ -1,10 +1,11 @@
 from fastapi import APIRouter
 
-from app.api import actors, auth, favorites, health, libraries, media, playback, scan, settings, tasks, library_tools
+from app.api import actors, auth, favorites, files, health, libraries, media, playback, scan, settings, tasks, library_tools
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(health.router, tags=["health"])
 api_router.include_router(auth.router)
+api_router.include_router(files.router, prefix="/files", tags=["files"])
 api_router.include_router(libraries.router, prefix="/libraries", tags=["libraries"])
 api_router.include_router(library_tools.router, prefix="/libraries", tags=["libraries"])
 api_router.include_router(media.router, prefix="/media", tags=["media"])

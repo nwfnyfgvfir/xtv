@@ -82,7 +82,7 @@ class CatalogCompression:
         if scope["type"] == "http" and scope["method"] == "GET":
             path = scope["path"]
             bundle = path.startswith("/assets/") and path.endswith((".js", ".css"))
-            catalog = path.startswith(("/api/libraries", "/api/media", "/api/actors", "/api/favorites"))
+            catalog = path == "/api/files" or path.startswith(("/api/libraries", "/api/media", "/api/actors", "/api/favorites"))
             if bundle or catalog:
                 headers = Headers(scope=scope)
                 if "range" not in headers and not self._gzip_disabled.search(headers.get("accept-encoding", "")):
@@ -117,6 +117,7 @@ app.add_middleware(CatalogCompression)
 app.add_middleware(RuntimeCORS)
 
 _NO_STORE_API_PREFIXES = (
+    "/api/files",
     "/api/auth",
     "/api/libraries",
     "/api/media",
