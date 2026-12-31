@@ -1,12 +1,12 @@
 import { ref } from 'vue'
-import type { BackgroundTask } from './types'
+import type { BackgroundTask, PlayInfo } from './types'
 import client from './client'
 
 export const fileCatalogRevision = ref(0)
 
 export interface FileEntry {
   name: string
-  kind: 'folder' | 'video' | 'strm' | 'subtitle' | 'image' | 'file'
+  kind: 'folder' | 'video' | 'strm' | 'subtitle' | 'image' | 'text' | 'file'
   version: string
   size: number | null
   modified: number
@@ -21,6 +21,24 @@ export interface Directory {
   libraries: { id: number; name: string; path: string }[]
   skipped: number
 }
+
+export type PreviewContent =
+  | { kind: 'video'; play: PlayInfo }
+  | { kind: 'image'; url: string }
+  | { kind: 'text'; text: string; encoding: string; truncated: boolean }
+
+export function previewKind(entry: FileEntry) {
+  if (entry.kind === 'strm') return 'video'
+  if (entry.kind === 'subtitle') return 'text'
+  if (entry.kind === 'folder' || entry.kind === 'file') return null
+  return entry.kind
+}
+
+export const getFilePreview = (path: string, entry: FileEntry, signal: AbortSignal) =>
+  client.get<PreviewContent>('/files/preview-info', {
+    params: { path: childPath(path, entry.name), version: entry.version },
+    signal, timeout: 12000, timeoutErrorMessage: '获取预览超时，请重试',
+  }).then(r => r.data)
 
 export interface FileChange {
   action: 'move' | 'rename' | 'delete'

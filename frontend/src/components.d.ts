@@ -42,6 +42,7 @@ declare module 'vue' {
     ExternalPlayersBar: typeof import('./components/ExternalPlayersBar.vue')['default']
     FallbackImage: typeof import('./components/FallbackImage.vue')['default']
     FileActionDialog: typeof import('./components/FileActionDialog.vue')['default']
+    FilePreviewDialog: typeof import('./components/FilePreviewDialog.vue')['default']
     FileTransfer: typeof import('./components/FileTransfer.vue')['default']
     HeaderSearch: typeof import('./components/HeaderSearch.vue')['default']
     LibraryFilterControls: typeof import('./components/LibraryFilterControls.vue')['default']

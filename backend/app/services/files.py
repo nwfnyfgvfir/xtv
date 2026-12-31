@@ -19,6 +19,32 @@ from app.services.subtitles import SUBTITLE_EXTS
 # Serialize the short publication steps with folder operations, never the upload stream.
 disk_changes = Lock()
 
+# The scan extension list is configurable. Only these formats may be served inline.
+VIDEO_TYPES = {
+    "mp4": "video/mp4", "m4v": "video/mp4", "webm": "video/webm", "mkv": "video/x-matroska",
+    "mov": "video/quicktime", "ogv": "video/ogg", "avi": "video/x-msvideo", "wmv": "video/x-ms-wmv",
+    "ts": "video/mp2t", "m2ts": "video/mp2t", "mpeg": "video/mpeg", "mpg": "video/mpeg",
+}
+IMAGE_TYPES = {
+    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
+    "gif": "image/gif", "avif": "image/avif", "bmp": "image/bmp",
+}
+TEXT_TYPES = {"txt", "md", "nfo", "log", "csv", "json", "xml", "lrc", "ssa", "ini", "yaml", "yml"}
+
+
+def file_kind(suffix: str) -> str:
+    if suffix == "strm":
+        return "strm"
+    if suffix in SUBTITLE_EXTS:
+        return "subtitle"
+    if suffix in VIDEO_TYPES:
+        return "video"
+    if suffix in IMAGE_TYPES:
+        return "image"
+    if suffix in TEXT_TYPES:
+        return "text"
+    return "file"
+
 
 @contextmanager
 def file_errors():
@@ -141,18 +167,8 @@ def list_directory(db: Session, raw: str, folders_only: bool) -> dict:
             path = Path(entry.path)
             folder = stat.S_ISDIR(info.st_mode)
             suffix = path.suffix[1:].lower()
-            kind = "folder" if folder else "file"
-            if not folder:
-                if suffix == "strm":
-                    kind = "strm"
-                elif suffix in SUBTITLE_EXTS:
-                    kind = "subtitle"
-                elif suffix in exts:
-                    kind = "video"
-                elif suffix in {"jpg", "jpeg", "png", "webp", "gif", "avif"}:
-                    kind = "image"
             row = {
-                "name": entry.name, "kind": kind, "version": version(info),
+                "name": entry.name, "kind": "folder" if folder else file_kind(suffix), "version": version(info),
                 "size": None if folder else info.st_size, "modified": int(info.st_mtime * 1000),
                 "protected": path in protected, "media_id": None, "scannable": not folder and suffix in exts,
             }

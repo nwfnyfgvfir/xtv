@@ -5,8 +5,9 @@ import { ElMessage } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
 import AppPagination from '@/components/AppPagination.vue'
 import FileActionDialog from '@/components/FileActionDialog.vue'
+import FilePreviewDialog from '@/components/FilePreviewDialog.vue'
 import FileTransfer from '@/components/FileTransfer.vue'
-import { browseFiles, childPath, downloadFile, indexFiles, parentPath, type Directory, type FileEntry } from '@/api/files'
+import { browseFiles, childPath, downloadFile, indexFiles, parentPath, previewKind, type Directory, type FileEntry } from '@/api/files'
 import { getErrorMessage } from '@/utils/errors'
 import { formatFileSize } from '@/utils/format'
 import { useTasks } from '@/composables/useTasks'
@@ -32,12 +33,13 @@ const chosen = ref<string[]>([])
 const action = ref<'create' | 'move' | 'rename' | 'delete'>()
 const operands = shallowRef<FileEntry[]>([])
 const properties = ref<FileEntry>()
+const preview = shallowRef<{ entries: FileEntry[]; start: number }>()
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 const dates = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
 })
-const types = { folder: '文件夹', video: '视频', strm: 'STRM', subtitle: '字幕', image: '图片', file: '其他文件' }
-const icons = { folder: 'folder', video: 'film', strm: 'external', subtitle: 'captions', image: 'image', file: 'file' }
+const types = { folder: '文件夹', video: '视频', strm: 'STRM', subtitle: '字幕', image: '图片', text: '文本', file: '其他文件' }
+const icons = { folder: 'folder', video: 'film', strm: 'external', subtitle: 'captions', image: 'image', text: 'file', file: 'file' }
 const sortNames = { name: '名称', size: '大小', modified: '修改时间' }
 const crumbs = computed(() => path.value ? path.value.split('/').map((name, i, parts) => ({
   name, path: parts.slice(0, i + 1).join('/'),
@@ -142,9 +144,19 @@ function saved() {
   chosen.value = []
   void load()
 }
+function detail(entry: FileEntry) {
+  if (entry.media_id) void router.push({ name: 'detail', params: { id: entry.media_id } })
+}
 function open(entry: FileEntry) {
-  if (entry.kind === 'folder') navigate(childPath(path.value, entry.name))
-  else if (entry.media_id) void router.push({ name: 'detail', params: { id: entry.media_id } })
+  if (entry.kind === 'folder') return navigate(childPath(path.value, entry.name))
+  const kind = previewKind(entry)
+  if (kind) {
+    // Keep the selection stable even if a background scan refreshes the list.
+    const group = filtered.value.filter(e => previewKind(e) === kind)
+    const start = group.indexOf(entry)
+    if (start < 0) return ElMessage.warning('目录已更新，请重新选择文件')
+    preview.value = { entries: group, start }
+  } else if (entry.media_id) detail(entry)
   else properties.value = entry
 }
 async function download(entry: FileEntry) {
@@ -175,6 +187,7 @@ watch(path, () => {
   chosen.value = []
   page.value = 1
   properties.value = undefined
+  preview.value = undefined
   action.value = undefined
   data.value = undefined
   void load()
@@ -286,7 +299,7 @@ onBeforeUnmount(() => {
               <input v-model="chosen" type="checkbox" :value="entry.name" :aria-label="'选择 ' + entry.name" />
             </label>
             <span v-else class="check" title="已配置的媒体库目录" aria-label="受保护目录"><AppIcon name="lock" :size="14" /></span>
-            <button type="button" class="entry" :title="entry.name" @click="open(entry)">
+            <button type="button" class="entry" :title="previewKind(entry) ? '预览 ' + entry.name : entry.name" @click="open(entry)">
               <span class="glyph" :class="entry.kind"><AppIcon :name="icons[entry.kind]" :size="21" /></span>
               <span class="entry-text">
                 <span class="filename">{{ entry.name }}</span>
@@ -307,6 +320,8 @@ onBeforeUnmount(() => {
                 <button type="button" class="more" :aria-label="'更多操作 ' + entry.name" title="更多操作"><AppIcon name="dots" :size="20" /></button>
                 <template #dropdown>
                   <el-dropdown-menu>
+                    <el-dropdown-item v-if="previewKind(entry)" @click="open(entry)"><AppIcon :name="previewKind(entry) === 'video' ? 'play' : 'search'" :size="17" />预览</el-dropdown-item>
+                    <el-dropdown-item v-if="entry.media_id" @click="detail(entry)"><AppIcon name="film" :size="17" />影片详情</el-dropdown-item>
                     <el-dropdown-item v-if="canIndex(entry)" :disabled="indexing" @click="index([entry])"><AppIcon name="plus" :size="17" />加入媒体库</el-dropdown-item>
                     <el-dropdown-item v-if="entry.kind !== 'folder'" @click="download(entry)"><AppIcon name="download" :size="17" />下载</el-dropdown-item>
                     <el-dropdown-item @click="properties = entry"><AppIcon name="info" :size="17" />详细信息</el-dropdown-item>
@@ -330,6 +345,8 @@ onBeforeUnmount(() => {
     </div>
     <AppPagination :page="page" :page-size="pageSize" :total="filtered.length" @update:page="changePage" />
 
+    <FilePreviewDialog v-if="preview" :path="path" :entries="preview.entries" :start="preview.start"
+      @close="preview = undefined" @download="download" @detail="detail" />
     <FileActionDialog v-if="action" :action="action" :path="path" :entries="operands" @close="action = undefined" @saved="saved" />
     <el-dialog :model-value="!!properties" title="详细信息" width="min(420px, 92vw)" append-to-body align-center @close="properties = undefined">
       <dl v-if="properties">

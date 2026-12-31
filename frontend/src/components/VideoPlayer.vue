@@ -14,7 +14,8 @@ const { currentTheme } = useTheme()
 
 const props = withDefaults(
   defineProps<{
-    mediaId: number
+    /** Omit for read-only file previews, including videos outside any library. */
+    mediaId?: number
     src: string
     resumePosition: number
     resolvePlay: () => Promise<PlayInfo>
@@ -192,7 +193,6 @@ function preparePlayback(art: Artplayer, state: PlayerProgress) {
   art.once('ready', () => {
     if (player !== art) return
     restorePosition()
-    if (props.autoplay && art.template.$video.paused) void art.play().catch(() => undefined)
   })
 }
 
@@ -508,6 +508,15 @@ function bindGestureLayer(el: HTMLElement) {
   })
 }
 
+// Web fullscreen moves the player to <body>. Exit it before a parent dialog
+// consumes Escape, even when focus is on a button outside the player.
+function exitWebFullscreen(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !player?.fullscreenWeb) return
+  event.preventDefault()
+  event.stopPropagation()
+  player.fullscreenWeb = false
+}
+
 function destroy() {
   cancelGesture()
   clearGestureCleanups()
@@ -523,9 +532,17 @@ function destroy() {
   save({ keepalive: true })
   progress = undefined
   if (player) {
+    if (player.fullscreenWeb) player.fullscreenWeb = false
     player.destroy()
     player = null
   }
+}
+
+function trackLabel(track: SubtitleTrack) {
+  // Artplayer renders setting names as HTML. Keep disk filenames as literal text.
+  const span = document.createElement('span')
+  span.textContent = track.filename || track.name || '字幕'
+  return span.innerHTML
 }
 
 function create() {
@@ -544,7 +561,7 @@ function create() {
           {
             html: '字幕',
             width: 220,
-            tooltip: defaultTrack?.filename || defaultTrack?.name || '字幕',
+            tooltip: defaultTrack ? trackLabel(defaultTrack) : '字幕',
             selector: [
               {
                 html: '关闭',
@@ -553,7 +570,7 @@ function create() {
               },
               ...tracks.map((t) => ({
                 // Show real sidecar filename so user can pick FOO-001-C.srt vs FOO-001.srt
-                html: t.filename || t.name || '字幕',
+                html: trackLabel(t),
                 url: t.url,
                 type: t.type,
                 default: Boolean(t.default) || t === defaultTrack,
@@ -614,7 +631,7 @@ function create() {
           subtitle: {
             url: defaultTrack.url,
             type: defaultTrack.type,
-            name: defaultTrack.filename || defaultTrack.name,
+            name: trackLabel(defaultTrack),
             encoding: 'utf-8',
             escape: true,
             style: {
@@ -703,10 +720,17 @@ function create() {
     }
   })
 
-  const state: PlayerProgress = { mediaId: props.mediaId, sequence: 0 }
-  progress = state
   rememberPlaybackSettings(art)
-  preparePlayback(art, state)
+  if (props.mediaId != null) {
+    progress = { mediaId: props.mediaId, sequence: 0 }
+    preparePlayback(art, progress)
+    timer = window.setInterval(() => {
+      if (player?.playing) save()
+    }, 5000)
+  }
+  art.once('ready', () => {
+    if (player === art && props.autoplay && art.template.$video.paused) void art.play().catch(() => undefined)
+  })
   monitorPlayback(art)
   const onPlaybackStopped = () => {
     cancelGesture()
@@ -715,19 +739,17 @@ function create() {
   art.on('video:pause', onPlaybackStopped)
   art.on('video:error', onPlaybackStopped)
   art.on('video:ended', () => save({ completed: true }))
-
-  timer = window.setInterval(() => {
-    if (player?.playing) save()
-  }, 5000)
 }
 
 onMounted(() => {
   create()
+  window.addEventListener('keydown', exitWebFullscreen, true)
   window.addEventListener('pagehide', onPageHide)
   document.addEventListener('visibilitychange', onVisibilityFlush)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', exitWebFullscreen, true)
   window.removeEventListener('pagehide', onPageHide)
   document.removeEventListener('visibilitychange', onVisibilityFlush)
   destroy()
